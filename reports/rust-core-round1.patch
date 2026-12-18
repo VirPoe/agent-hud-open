@@ -1,0 +1,99 @@
+diff --git a/src/crates/agents/src/transcript/live.rs b/src/crates/agents/src/transcript/live.rs
+index 4ff6e15..d9db82d 100644
+--- a/src/crates/agents/src/transcript/live.rs
++++ b/src/crates/agents/src/transcript/live.rs
+@@ -226,12 +226,23 @@ impl LiveLog {
+     /// Presentation needs only the latest turn and current activity. Parser-only
+     /// ownership and completed-response history stay in the full checkpoint.
+     pub fn head(&self) -> Self {
+-        let mut head = self.clone();
+-        head.turns = self.turns.back().cloned().into_iter().collect();
+-        head.completed_responses.clear();
+-        head.owned_claude_id = None;
+-        head.inherited_through = None;
+-        head
++        Self {
++            session_id: self.session_id.clone(),
++            parent_id: self.parent_id.clone(),
++            is_subagent: self.is_subagent,
++            is_internal: self.is_internal,
++            started_at: self.started_at,
++            last_event: self.last_event,
++            last_message_at: self.last_message_at,
++            turns: self.turns.back().cloned().into_iter().collect(),
++            activity: self.activity.clone(),
++            // Parser-only ownership and completed-response history stay in the
++            // full checkpoint.
++            inherited_through: None,
++            owned_claude_id: None,
++            completed_responses: VecDeque::new(),
++            final_answer: self.final_answer.clone(),
++        }
+     }
+ 
+     /// Takes back the words `earlier`, this log as this run last held it,
+diff --git a/src/crates/agents/src/transcript/log.rs b/src/crates/agents/src/transcript/log.rs
+index b7ca9ac..c670eca 100644
+--- a/src/crates/agents/src/transcript/log.rs
++++ b/src/crates/agents/src/transcript/log.rs
+@@ -318,8 +318,12 @@ impl Log {
+ 
+     pub fn restore_buckets(&mut self) {
+         self.buckets.clear();
+-        for turn in self.turns.clone() {
+-            self.note_bucket(&turn, true);
++        // The turns are moved out and back so counting them needs no copy of
++        // every kept turn's text.
++        let turns = std::mem::take(&mut self.turns);
++        for turn in &turns {
++            self.note_bucket(turn, true);
+         }
++        self.turns = turns;
+     }
+ }
+diff --git a/src/crates/core/src/log_files.rs b/src/crates/core/src/log_files.rs
+index 3bff657..ea5a24a 100644
+--- a/src/crates/core/src/log_files.rs
++++ b/src/crates/core/src/log_files.rs
+@@ -275,14 +275,20 @@ pub(super) fn stamp(path: &Path, source: &'static str, metadata: &fs::Metadata)
+         agent_hud_agents::transcript::kept_names::kept_name_file(path, source)
+     };
+     let related_meta = related.and_then(|p| fs::metadata(p).ok());
++    // A source database is its file plus its write-ahead log: one look at the
++    // log serves both the length and the modification time.
++    let database = super::source_db::accepts(path, source);
++    let wal = if database {
++        fs::metadata(format!("{}-wal", path.to_string_lossy())).ok()
++    } else {
++        None
++    };
+     FileStamp {
+         source,
+-        length: if super::source_db::accepts(path, source) {
+-            metadata.len().saturating_add(
+-                fs::metadata(format!("{}-wal", path.to_string_lossy()))
+-                    .map(|m| m.len())
+-                    .unwrap_or(0),
+-            )
++        length: if database {
++            metadata
++                .len()
++                .saturating_add(wal.as_ref().map_or(0, |wal| wal.len()))
+         } else if source == "codex" && super::compressed::is_archive(path) {
+             super::compressed::text_length(path).unwrap_or(metadata.len())
+         } else {
+@@ -292,13 +298,7 @@ pub(super) fn stamp(path: &Path, source: &'static str, metadata: &fs::Metadata)
+             .modified()
+             .ok()
+             .into_iter()
+-            .chain(if super::source_db::accepts(path, source) {
+-                fs::metadata(format!("{}-wal", path.to_string_lossy()))
+-                    .ok()
+-                    .and_then(|m| m.modified().ok())
+-            } else {
+-                None
+-            })
++            .chain(wal.and_then(|wal| wal.modified().ok()))
+             .chain(related_meta.and_then(|m| m.modified().ok()))
+             .max(),
+     }

@@ -275,14 +275,20 @@ pub(super) fn stamp(path: &Path, source: &'static str, metadata: &fs::Metadata) 
         agent_hud_agents::transcript::kept_names::kept_name_file(path, source)
     };
     let related_meta = related.and_then(|p| fs::metadata(p).ok());
+    // A source database is its file plus its write-ahead log: one look at the
+    // log serves both the length and the modification time.
+    let database = super::source_db::accepts(path, source);
+    let wal = if database {
+        fs::metadata(format!("{}-wal", path.to_string_lossy())).ok()
+    } else {
+        None
+    };
     FileStamp {
         source,
-        length: if super::source_db::accepts(path, source) {
-            metadata.len().saturating_add(
-                fs::metadata(format!("{}-wal", path.to_string_lossy()))
-                    .map(|m| m.len())
-                    .unwrap_or(0),
-            )
+        length: if database {
+            metadata
+                .len()
+                .saturating_add(wal.as_ref().map_or(0, |wal| wal.len()))
         } else if source == "codex" && super::compressed::is_archive(path) {
             super::compressed::text_length(path).unwrap_or(metadata.len())
         } else {
@@ -292,13 +298,7 @@ pub(super) fn stamp(path: &Path, source: &'static str, metadata: &fs::Metadata) 
             .modified()
             .ok()
             .into_iter()
-            .chain(if super::source_db::accepts(path, source) {
-                fs::metadata(format!("{}-wal", path.to_string_lossy()))
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-            } else {
-                None
-            })
+            .chain(wal.and_then(|wal| wal.modified().ok()))
             .chain(related_meta.and_then(|m| m.modified().ok()))
             .max(),
     }
