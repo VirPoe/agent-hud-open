@@ -18,6 +18,7 @@ import {
   CircleHelp,
   Coins,
   Download,
+  Inbox,
   Monitor,
   MoreHorizontal,
   Network,
@@ -141,6 +142,15 @@ const pages: {
     group: "app",
   },
   {
+    // What the agents send each other, and what waits for the person.
+    id: "messages",
+    label: "Messages",
+    icon: Inbox,
+    color: "#5e5ce6",
+    description: "What your agents send each other, and what waits for you.",
+    group: "app",
+  },
+  {
     id: "agents",
     label: "Agents",
     icon: Puzzle,
@@ -195,6 +205,7 @@ const pages: {
 const chinesePages: Record<string, [string, string]> = {
   general: ["通用", "外观、语言与启动。"],
   display: ["显示", "每块屏幕上的 HUD 和它的面板。"],
+  messages: ["消息", "智能体之间发送的消息，以及等你处理的消息。"],
   agents: ["智能体", "Agent HUD 关注哪些智能体，以及它们的账户。"],
   "agent-plugins": ["智能体插件", "Agent HUD 为这台电脑上的智能体添加的功能。"],
   relays: ["中转站", "智能体经过的中转站。"],
@@ -805,6 +816,7 @@ function AppContent({
       </TooltipProvider>,
     );
   const currentPage = allPages.find((item) => item.id === page);
+  const unreadMessages = snapshot?.agentMessages?.unread ?? 0;
   const settingsProps = snapshot
     ? { snapshot, config, update: updateConfig, action, active: windowActive }
     : null;
@@ -844,6 +856,18 @@ function AppContent({
                                 ? (chinesePages[id]?.[0] ?? label)
                                 : label}
                             </span>
+                            {id === "messages" && unreadMessages > 0 && (
+                              <span
+                                className="sidebar-count"
+                                aria-label={
+                                  chinese
+                                    ? `${unreadMessages} 条未读消息`
+                                    : `${unreadMessages} unread messages`
+                                }
+                              >
+                                {unreadMessages > 99 ? "99+" : unreadMessages}
+                              </span>
+                            )}
                           </Button>
                         );
                       })}
@@ -870,7 +894,7 @@ function AppContent({
               </div>
             </aside>
             <main
-              className={`apple-content${page === "agents" ? " is-wide" : ""}`}
+              className={`apple-content${page === "agents" || page === "messages" ? " is-wide" : ""}`}
             >
               <div className="settings-header" data-tauri-drag-region="deep">
                 <div className="settings-column">
@@ -929,6 +953,7 @@ function AppContent({
                         page === "display" ||
                         page === "agents" ||
                         page === "agent-plugins" ||
+                        page === "messages" ||
                         page === "updates") && (
                         <SettingsPane
                           page={page}

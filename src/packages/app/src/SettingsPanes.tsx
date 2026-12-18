@@ -12,6 +12,7 @@ import { LocalNetworkPane } from "./settings/LocalNetworkPane";
 import { PricesPane } from "./settings/PricesPane";
 import { RelaysPane } from "./settings/RelaysPane";
 import { UpdatesPane } from "./settings/UpdatesPane";
+import { MessagesPane } from "./messages/MessagesPane";
 import type { SettingsPaneProps } from "./settings/SettingsPrimitives";
 
 export type { SettingsPaneProps } from "./settings/SettingsPrimitives";
@@ -48,6 +49,7 @@ export default function SettingsPane({
   request?: (method: string, params?: unknown) => Promise<unknown>;
 }) {
   if (page === "general") return <GeneralPane {...settingsProps} />;
+  if (page === "messages") return <MessagesPane {...settingsProps} />;
   if (page === "prices") return <PricesPane {...settingsProps} />;
   if (page === "relays") return <RelaysPane {...settingsProps} />;
   if (page === "local-network") return <LocalNetworkPane {...settingsProps} />;

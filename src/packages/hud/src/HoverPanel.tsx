@@ -10,6 +10,7 @@ import {
 import {
   ChartNoAxesColumnIncreasing,
   CircleArrowDown,
+  Mail,
   Settings,
 } from "lucide-react";
 import { motion, MotionConfig } from "motion/react";
@@ -38,6 +39,7 @@ import {
 } from "./panel/theme";
 import { SourceTokenChart } from "./panel/TokenChartSection";
 import { SourceIndexing } from "./panel/IndexingSection";
+import { hexAlpha } from "./tokens";
 import { snapshotLanguage } from "@agent-hud/ui/format";
 
 export { SOURCE_PANEL } from "./panel/theme";
@@ -76,6 +78,9 @@ export const SourceHoverPanel = memo(function SourceHoverPanel({
 }: SourceHoverPanelProps) {
   const colors = palette(useGround(light));
   const services = usePanelServices();
+  const chinese = snapshotLanguage(snapshot) === "zh";
+  const waitingMessages = snapshot.agentMessages?.held ?? 0;
+  const unreadMessages = snapshot.agentMessages?.unread ?? 0;
   const [draftError, setDraftError] = useState<string | null>(null);
   const panelElement = useRef<HTMLDivElement>(null),
     [contentWidth, setContentWidth] = useState<number>();
@@ -321,6 +326,37 @@ export const SourceHoverPanel = memo(function SourceHoverPanel({
             gap: density.section,
           }}
         >
+          {waitingMessages > 0 && (
+            <button
+              type="button"
+              data-hud-section="messages"
+              disabled={!services?.openSettingsPage}
+              onClick={() => services?.openSettingsPage?.("messages")}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 7,
+                width: "100%",
+                padding: "7px 9px",
+                border: `1px solid ${hexAlpha(colors.warning, 0.35)}`,
+                borderRadius: 8,
+                background: hexAlpha(colors.warning, 0.12),
+                color: colors.text,
+                font: "inherit",
+                textAlign: "left",
+              }}
+            >
+              <Mail size={13} color={colors.warning} />
+              <span style={{ flex: 1, fontSize: 11, lineHeight: "15px" }}>
+                {chinese
+                  ? `${waitingMessages} 条消息等你批准`
+                  : `${waitingMessages} message${waitingMessages === 1 ? "" : "s"} waiting for you`}
+              </span>
+              <span style={{ fontSize: 11, color: colors.accent }}>
+                {chinese ? "查看" : "Review"}
+              </span>
+            </button>
+          )}
           {inlineAlert && (
             <div
               data-hud-section="inline-alert"
@@ -426,25 +462,68 @@ export const SourceHoverPanel = memo(function SourceHoverPanel({
           color: colors.secondary,
         }}
       >
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={snapshotLanguage(snapshot) === "zh" ? "设置" : "Settings"}
-          title={snapshotLanguage(snapshot) === "zh" ? "设置" : "Settings"}
-          disabled={!onConfigure}
-          onClick={onConfigure}
-          style={{
-            width: 28,
-            height: 28,
-            minHeight: 28,
-            padding: 0,
-            borderRadius: 0,
-            color: colors.secondary,
-            background: "transparent",
-          }}
-        >
-          <Settings style={{ width: 14, height: 14 }} strokeWidth={1.7} />
-        </Button>
+        <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={chinese ? "消息" : "Messages"}
+            title={chinese ? "消息" : "Messages"}
+            disabled={!services?.openSettingsPage}
+            onClick={() => services?.openSettingsPage?.("messages")}
+            style={{
+              position: "relative",
+              width: 28,
+              height: 28,
+              minHeight: 28,
+              padding: 0,
+              borderRadius: 0,
+              color: unreadMessages > 0 ? colors.accent : colors.secondary,
+              background: "transparent",
+            }}
+          >
+            <Mail style={{ width: 14, height: 14 }} strokeWidth={1.7} />
+            {unreadMessages > 0 && (
+              <span
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  right: 1,
+                  top: 1,
+                  minWidth: 12,
+                  height: 12,
+                  padding: "0 2px",
+                  borderRadius: 6,
+                  background: "#0a84ff",
+                  color: "#fff",
+                  font: '600 8px/12px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif',
+                  textAlign: "center",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {unreadMessages > 9 ? "9+" : unreadMessages}
+              </span>
+            )}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={chinese ? "设置" : "Settings"}
+            title={chinese ? "设置" : "Settings"}
+            disabled={!onConfigure}
+            onClick={onConfigure}
+            style={{
+              width: 28,
+              height: 28,
+              minHeight: 28,
+              padding: 0,
+              borderRadius: 0,
+              color: colors.secondary,
+              background: "transparent",
+            }}
+          >
+            <Settings style={{ width: 14, height: 14 }} strokeWidth={1.7} />
+          </Button>
+        </div>
         <div style={{ display: "flex", alignItems: "center" }}>
           {update && (
             // It arrives as the HUD's other changes do: it grows in, or with

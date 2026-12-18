@@ -58,5 +58,11 @@
     "title": "Signed distribution and updates",
     "status": "planned",
     "detail": "Tauri shell and tray are configured. Platform signing, installers, updater feeds and release qualification are not complete."
+  },
+  {
+    "id": "messages",
+    "title": "Cross-agent messages",
+    "status": "migrated",
+    "detail": "A pull-based inbox over the same SQLite ledger: seven MCP tools send, read, claim, acknowledge, reply, read a thread and list channels. The sender is the relay's caller, never an argument. Broadcast and channels are off until turned on; a first contact, every broadcast and paused delivery wait for the person's approval. Secrets are redacted before the body is stored, sends are budgeted per session and per pair, and expired or unread messages keep their audit. No transcript is parsed and no token or usage path is added; the phone stays out of this phase."
   }
 ]

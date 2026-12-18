@@ -226,6 +226,17 @@ export function HUDScene({
     () => configuredVendors(snapshot, config),
     [snapshot, config.mode, config.panelLayout.order, config.panelLayout.hud],
   );
+  // Agents that share a mark (Codex and ChatGPT) share one unread badge.
+  const messageUnread = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const [agent, count] of Object.entries(
+      snapshot.agentMessages?.byAgent ?? {},
+    )) {
+      const key = vendorKey(agent);
+      counts[key] = (counts[key] ?? 0) + count;
+    }
+    return counts;
+  }, [snapshot.agentMessages?.byAgent]);
   // An agent's edit hold ends when the person takes over (Open
   // ScreenHUD+Hold): Escape, the pointer coming and going, Settings or
   // Statistics, or a drag. The panel then follows the pointer again.
@@ -991,6 +1002,7 @@ export function HUDScene({
               strip={strip}
               metrics={metrics}
               vendors={vendors}
+              messageUnread={messageUnread}
               glowColors={glowColors}
               glowAlert={glowFlash}
               glowHidden={glowHidden}

@@ -28,6 +28,7 @@ export function HUDMarkStrip({
   strip,
   metrics,
   vendors,
+  messageUnread,
   glowColors,
   glowAlert,
   glowHidden,
@@ -61,6 +62,8 @@ export function HUDMarkStrip({
   strip: HUDRect;
   metrics: ReturnType<typeof stripMetrics>;
   vendors: HUDVendor[];
+  /** Unread messages by artwork key, so Codex and ChatGPT share one mark's count. */
+  messageUnread?: Record<string, number>;
   glowColors: string[];
   glowAlert?: GlowAlert | null;
   glowHidden: boolean;
@@ -91,6 +94,7 @@ export function HUDMarkStrip({
   const format = useFormat();
   const { quotaDisplay } = format;
   const zh = format.language === "zh";
+  const unreadFor = (key: string) => messageUnread?.[key] ?? 0;
   // A ring's figure is text: on a see-through ground, its level's see-through shade.
   const figureColor = useMarkLevelText(light);
   // ScreenHUD.surface: a Dynamic backdrop is a flat lip, clipped to the marks' column.
@@ -250,7 +254,7 @@ export function HUDMarkStrip({
               key={vendor.key}
               type="button"
               className="hud-agent-mark"
-              aria-label={`${vendor.name}, ${meterLabel(vendor, quotaDisplay)} ${markUsed(vendor) == null ? "" : quotaDisplayLabel(quotaDisplay, format.language)}`}
+              aria-label={`${vendor.name}, ${meterLabel(vendor, quotaDisplay)} ${markUsed(vendor) == null ? "" : quotaDisplayLabel(quotaDisplay, format.language)}${unreadFor(vendor.key) > 0 ? `, ${unreadFor(vendor.key)} ${zh ? "条未读消息" : "unread messages"}` : ""}`}
               onPointerEnter={() => {
                 if (hovered !== vendor.key) {
                   setHovered(vendor.key);
@@ -403,6 +407,34 @@ export function HUDMarkStrip({
                       : undefined
                   }
                 />
+                {unreadFor(vendor.key) > 0 && (
+                  <span
+                    className="hud-message-badge"
+                    title={
+                      zh
+                        ? `${unreadFor(vendor.key)} 条未读消息`
+                        : `${unreadFor(vendor.key)} unread message${unreadFor(vendor.key) === 1 ? "" : "s"}`
+                    }
+                    style={{
+                      position: "absolute",
+                      right: -5,
+                      top: -5,
+                      minWidth: 14,
+                      height: 14,
+                      padding: "0 3px",
+                      borderRadius: 7,
+                      background: "#0a84ff",
+                      color: "#fff",
+                      font: '600 9px/14px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif',
+                      textAlign: "center",
+                      fontVariantNumeric: "tabular-nums",
+                      boxShadow: `0 0 0 1.5px ${light ? "#f8f8fa" : "#000"}`,
+                      pointerEvents: "none",
+                    }}
+                  >
+                    {unreadFor(vendor.key) > 9 ? "9+" : unreadFor(vendor.key)}
+                  </span>
+                )}
                 {vendor.waiting > 0 && (
                   <span
                     aria-hidden="true"
