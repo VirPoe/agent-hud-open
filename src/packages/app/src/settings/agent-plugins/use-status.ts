@@ -2,7 +2,7 @@
 // commands that change them, and the app-wide HUD tools switch.
 import { useEffect, useRef, useState } from "react";
 import type { NativeMethod, Snapshot } from "@agent-hud/protocol";
-import { failure, toolsSwitch, type Words } from "../../lib/agent-plugins";
+import { failure, toolsSwitch } from "../../lib/agent-plugins";
 import type { Text } from "../SettingsPrimitives";
 import {
   cache,
@@ -183,7 +183,7 @@ export function useMcpClients(
 }
 export type McpClients = ReturnType<typeof useMcpClients>;
 
-/** The app-wide switch that lets agents arrange the HUD. */
+/** The app-wide switch that lets agents with HUD tools arrange the HUD. */
 export function useHudTools(snapshot: Snapshot, action: Action) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -211,41 +211,3 @@ export function useHudTools(snapshot: Snapshot, action: Action) {
   return { on, listening, state, pending, error, set };
 }
 export type HudTools = ReturnType<typeof useHudTools>;
-
-/** The app-wide switch that lets agents message each other. It needs the HUD
- * tools switch above it: the message tools travel on that same channel. */
-export function useAgentMessages(snapshot: Snapshot, action: Action) {
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const local = snapshot.connection.localTools;
-  const on = Boolean(snapshot.settings.agentMessages);
-  const toolsOn = Boolean(snapshot.settings.hudTools);
-  const state = toolsSwitch({
-    supported: Boolean(local?.supported),
-    enabled: on,
-    listening: Boolean(local?.listening) || !on,
-    notice: local?.notice ?? null,
-    demo: snapshot.mode === "demo",
-  });
-  const unavailable: Words | null =
-    state.unavailable ??
-    (toolsOn
-      ? null
-      : [
-          "Turn on “Let agents arrange the HUD” first.",
-          "先打开上面的“允许智能体调整 HUD”。",
-        ]);
-  async function set(value: boolean) {
-    setPending(true);
-    setError(null);
-    try {
-      await action("set_setting", { key: "agentMessages", value });
-    } catch (failed) {
-      setError(String(failed));
-    } finally {
-      setPending(false);
-    }
-  }
-  return { on, pending, error, state, unavailable, set };
-}
-export type AgentMessages = ReturnType<typeof useAgentMessages>;

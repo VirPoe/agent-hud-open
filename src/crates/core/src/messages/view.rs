@@ -42,7 +42,9 @@ pub(super) fn inbox(
     // counted here so the tool can say so, and its words stay out of the items.
     let held: i64 = db
         .query_row(
-            &format!("SELECT count(*) FROM agent_message_recipient r WHERE {VISIBLE} AND r.state='held'"),
+            &format!(
+                "SELECT count(*) FROM agent_message_recipient r WHERE {VISIBLE} AND r.state='held'"
+            ),
             params![viewer.agent, session],
             |row| row.get(0),
         )
@@ -270,13 +272,15 @@ pub(super) fn thread(
 
 /// The person's page: every message, newest first, with its recipients. Not a
 /// participant's inbox, so it shows what is held and what was addressed to the
-/// person too; `held_only` is the approval queue.
+/// person too; `held_only` is the approval queue and `unread_only` the person's
+/// own unread mail.
 pub(super) fn page(
     db: &Connection,
     limit: usize,
     cursor: Option<&str>,
     thread: Option<&str>,
     held_only: bool,
+    unread_only: bool,
 ) -> Result<(Vec<Value>, Option<String>), String> {
     let (cursor_at, cursor_id) = cursor
         .and_then(parse_cursor)
@@ -292,6 +296,10 @@ pub(super) fn page(
                AND (?5=0 OR EXISTS(
                     SELECT 1 FROM agent_message_recipient r
                     WHERE r.message_id=agent_message.id AND r.state='held'))
+               AND (?6=0 OR EXISTS(
+                    SELECT 1 FROM agent_message_recipient r
+                    WHERE r.message_id=agent_message.id AND r.to_kind='user'
+                      AND r.state='delivered'))
              ORDER BY created_at_ms DESC, id DESC LIMIT ?4",
         )
         .map_err(|error| error.to_string())?;
@@ -302,24 +310,26 @@ pub(super) fn page(
                 cursor_at,
                 cursor_id,
                 limit as i64,
-                i64::from(held_only)
+                i64::from(held_only),
+                i64::from(unread_only)
             ],
             |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, String>(7)?,
-                row.get::<_, i64>(8)?,
-                row.get::<_, Option<i64>>(9)?,
-                row.get::<_, Option<i64>>(10)?,
-                row.get::<_, String>(11)?,
-            ))
-        })
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, i64>(8)?,
+                    row.get::<_, Option<i64>>(9)?,
+                    row.get::<_, Option<i64>>(10)?,
+                    row.get::<_, String>(11)?,
+                ))
+            },
+        )
         .map_err(|error| error.to_string())?;
     let mut items = Vec::new();
     let mut next_cursor = None;
@@ -361,6 +371,67 @@ pub(super) fn page(
         next_cursor = None;
     }
     Ok((items, next_cursor))
+}
+
+/// The numbers the snapshot marks carry, plus the person's own unread mail, so
+/// a filtered page agrees with the marks even when it shows only its own limit.
+pub(super) fn counts(db: &Connection) -> Value {
+    json!({
+        "held": count(db, "SELECT count(*) FROM agent_message_recipient WHERE state='held'"),
+        "unread": count(db, "SELECT count(*) FROM agent_message_recipient WHERE state='delivered'"),
+        "userUnread": count(db, "SELECT count(*) FROM agent_message_recipient WHERE state='delivered' AND to_kind='user'"),
+        "total": count(db, "SELECT count(*) FROM agent_message"),
+    })
+}
+
+/// Every pair policy the person set, so an always-allow can be listed and
+/// revoked. Bounded; the ledger only keeps one row per pair.
+pub(super) fn permissions(db: &Connection) -> Value {
+    let mut rows = Vec::new();
+    if let Ok(mut statement) = db.prepare(
+        "SELECT from_agent,to_agent,policy,updated_at_ms FROM agent_message_permission
+         ORDER BY from_agent,to_agent LIMIT 200",
+    ) {
+        if let Ok(found) = statement.query_map([], |row| {
+            Ok(json!({
+                "fromAgent":row.get::<_, String>(0)?,
+                "toAgent":row.get::<_, String>(1)?,
+                "policy":row.get::<_, String>(2)?,
+                "updatedAt":super::timestamp(row.get(3)?),
+            }))
+        }) {
+            rows.extend(found.filter_map(Result::ok));
+        }
+    }
+    Value::Array(rows)
+}
+
+/// At most three recipients of one message, and how many there are, for a
+/// snapshot line's "sent to whom".
+fn recipient_summary(db: &Connection, message_id: &str) -> (Value, i64) {
+    let mut rows = Vec::new();
+    let mut total = 0i64;
+    if let Ok(mut statement) = db.prepare(
+        "SELECT to_kind,to_value,to_agent,to_session FROM agent_message_recipient
+         WHERE message_id=?1 ORDER BY to_kind,to_value",
+    ) {
+        if let Ok(found) = statement.query_map([message_id], |row| {
+            Ok(json!({
+                "kind":row.get::<_, String>(0)?,
+                "value":row.get::<_, String>(1)?,
+                "agent":row.get::<_, Option<String>>(2)?,
+                "session":row.get::<_, Option<String>>(3)?,
+            }))
+        }) {
+            for (index, row) in found.filter_map(Result::ok).enumerate() {
+                total += 1;
+                if index < 3 {
+                    rows.push(row);
+                }
+            }
+        }
+    }
+    (Value::Array(rows), total)
 }
 
 fn recipients(db: &Connection, message_id: &str) -> Result<Value, String> {
@@ -458,7 +529,7 @@ fn actions(kind: &str, state: &str) -> Vec<&'static str> {
 /// or waiting for the person, or addressed to the person: no section, no words.
 pub(super) fn snapshot(db: &Connection, revision: u64, paused: bool, enabled: bool) -> Value {
     let empty = || {
-        json!({"revision":revision,"unread":0,"held":0,"byAgent":{},
+        json!({"revision":revision,"unread":0,"userUnread":0,"held":0,"byAgent":{},
             "latest":[],"paused":paused})
     };
     if !enabled {
@@ -467,6 +538,10 @@ pub(super) fn snapshot(db: &Connection, revision: u64, paused: bool, enabled: bo
     let unread = count(
         db,
         "SELECT count(*) FROM agent_message_recipient WHERE state='delivered'",
+    );
+    let user_unread = count(
+        db,
+        "SELECT count(*) FROM agent_message_recipient WHERE state='delivered' AND to_kind='user'",
     );
     let held = count(
         db,
@@ -492,8 +567,7 @@ pub(super) fn snapshot(db: &Connection, revision: u64, paused: bool, enabled: bo
     if let Ok(mut statement) = db.prepare(
         "SELECT id,thread_id,kind,from_agent,from_session,body,created_at_ms,expires_at_ms,state
          FROM agent_message m
-         WHERE m.state<>'held'
-           AND EXISTS(SELECT 1 FROM agent_message_recipient r
+         WHERE EXISTS(SELECT 1 FROM agent_message_recipient r
                       WHERE r.message_id=m.id AND r.to_kind<>'user')
          ORDER BY created_at_ms DESC, id DESC LIMIT 5",
     ) {
@@ -524,6 +598,10 @@ pub(super) fn snapshot(db: &Connection, revision: u64, paused: bool, enabled: bo
                 ) = row;
                 let body: Value = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
                 let purged = body["purged"] == true;
+                // A message waiting for the person is listed so the HUD can
+                // say who it is for, but its words stay out of the snapshot.
+                let hidden = purged || state == super::HELD;
+                let (to, to_count) = recipient_summary(db, &id);
                 latest.push(json!({
                     "id":id,
                     "threadId":thread_id,
@@ -531,17 +609,18 @@ pub(super) fn snapshot(db: &Connection, revision: u64, paused: bool, enabled: bo
                     "from":{"agent":from_agent,"session":from_session,
                         "verified":from_session.is_some()},
                     "state":state,
-                    "subject":if purged { Value::Null } else { body["subject"].clone() },
-                    "text":if purged { Value::Null } else { truncate(&body["text"], 200) },
+                    "subject":if hidden { Value::Null } else { body["subject"].clone() },
+                    "text":if hidden { Value::Null } else { truncate(&body["text"], 200) },
                     "createdAt":super::timestamp(created_at),
                     "expiresAt":expires.map(super::timestamp),
-                    "to":Value::Null,
+                    "to":to,
+                    "toCount":to_count,
                 }));
             }
         }
     }
-    json!({"revision":revision,"unread":unread,"held":held,"byAgent":by_agent,
-        "latest":latest,"paused":paused})
+    json!({"revision":revision,"unread":unread,"userUnread":user_unread,"held":held,
+        "byAgent":by_agent,"latest":latest,"paused":paused})
 }
 
 /// A snapshot line carries at most this many characters of a message's text.

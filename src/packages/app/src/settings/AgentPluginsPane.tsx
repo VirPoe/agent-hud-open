@@ -36,7 +36,6 @@ import type {
   AgentPluginItem,
 } from "./agent-plugins/types";
 import {
-  useAgentMessages,
   useHudTools,
   useLightTheme,
   useMcpClients,
@@ -115,7 +114,6 @@ export function AgentPluginsPane({
     deepseek: usePlugin("deepseek", deepseekPlugin, active, t),
   };
   const tools = useHudTools(snapshot, action);
-  const messages = useAgentMessages(snapshot, action);
   const forClient = (id: string) =>
     items.filter((item) => item.client === id && item.place !== "tools");
   return (
@@ -170,7 +168,6 @@ export function AgentPluginsPane({
         </Section>
         <ToolsSection
           tools={tools}
-          messages={messages}
           groups={items.filter((item) => item.place === "tools")}
           snapshot={snapshot}
           request={request}

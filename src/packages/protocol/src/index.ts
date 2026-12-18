@@ -663,9 +663,11 @@ export interface AgentMessage {
         value: string;
         agent: string | null;
         session: string | null;
-        state: AgentMessage["state"];
+        state?: AgentMessage["state"];
       }[]
     | null;
+  /** On the snapshot's list: at most three recipients, for "sent to whom". */
+  toCount?: number;
 }
 export interface AgentMessageArtifact {
   kind: "file" | "session" | "url" | "commit";
@@ -679,14 +681,49 @@ export interface AgentMessagesSection {
   revision: number;
   /** Messages waiting in an inbox, including the person's own. */
   unread: number;
-  /** Messages waiting for the person's approval. */
+  /** Messages waiting for the person; zero while the switch is off. */
   held: number;
+  /** The person's own unread mail, for the HUD's mark on their inbox. */
+  userUnread: number;
   /** Unread messages by receiving agent, for the HUD's marks. */
   byAgent: Record<string, number>;
   latest: AgentMessage[];
   /** New messages wait for the person until it is resumed. */
   paused: boolean;
 }
+/** The counts a filtered page reports, the same numbers the marks carry. */
+export interface AgentMessageCounts {
+  held: number;
+  unread: number;
+  userUnread: number;
+  total: number;
+}
+/** One pair's policy, so an always-allow can be listed and revoked. */
+export interface AgentMessagePermission {
+  fromAgent: string;
+  toAgent: string;
+  policy: "allow" | "ask" | "deny";
+  updatedAt: string;
+}
+/** What `messages` returns: the person's page, its counts, and the policies. */
+export interface AgentMessagePage {
+  items: AgentMessage[];
+  nextCursor: string | null;
+  counts: AgentMessageCounts;
+  permissions: AgentMessagePermission[];
+}
+/** Everything `message_action` accepts. */
+export type AgentMessageAction =
+  | "approve"
+  | "reject"
+  | "read"
+  | "ack"
+  | "read_all"
+  | "send"
+  | "reply"
+  | "revoke_permission"
+  | "pause"
+  | "resume";
 /** A price per million tokens; an empty cache rate takes the input's. */
 export interface CustomPrice {
   currency: "USD" | "CNY";

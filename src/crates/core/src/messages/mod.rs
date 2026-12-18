@@ -22,6 +22,8 @@ use std::sync::Mutex;
 pub(crate) const KINDS: [&str; 5] = ["note", "request", "reply", "handoff", "broadcast"];
 
 pub(crate) const QUEUED: &str = "queued";
+/// The person, as a ledger sender: never a session, never approved by itself.
+pub(crate) const PERSON: &str = "user";
 pub(crate) const HELD: &str = "held";
 pub(crate) const DELIVERED: &str = "delivered";
 pub(crate) const CLAIMED: &str = "claimed";
@@ -249,9 +251,40 @@ impl Hub {
         from: &Participant,
         params: &Value,
     ) -> Result<Value, String> {
+        self.compose(ledger, from, params, false)
+    }
+
+    /// The person's own message: no pair policy, no approval and no budget. It
+    /// still lands in the recipient's ledger inbox, never in their session.
+    pub(crate) fn send_as_person(
+        &self,
+        ledger: &Ledger<'_>,
+        params: &Value,
+    ) -> Result<Value, String> {
+        let person = Participant {
+            agent: PERSON.to_owned(),
+            session: None,
+            turn: None,
+        };
+        self.compose(ledger, &person, params, true)
+    }
+
+    fn compose(
+        &self,
+        ledger: &Ledger<'_>,
+        from: &Participant,
+        params: &Value,
+        person: bool,
+    ) -> Result<Value, String> {
         let now = ledger.now;
         let to = required_str(params, "to")?;
         let selector = Selector::parse(to)?;
+        if person && !matches!(selector, Selector::Agent(_) | Selector::Session(_, _)) {
+            return Err(text(
+                "人只能发给一个 Agent 或一个会话",
+                "The person's message goes to one agent or one session",
+            ));
+        }
         let mut kind = params.get("kind").and_then(Value::as_str).unwrap_or("note");
         if params["expectReply"] == true && kind == "note" {
             kind = "request";
@@ -334,10 +367,11 @@ impl Hub {
         }
 
         // The budgets are counted in memory and pruned by their own span; a
-        // restart clears them, which the audit's own counts still record.
+        // restart clears them, which the audit's own counts still record. The
+        // person's own messages have no budget.
         let session_key = format!("{}:{}", from.agent, from.session.as_deref().unwrap_or(""));
         let mut refused_budget = None;
-        {
+        if !person {
             let mut state = self.lock();
             policy::prune(
                 state.session_sends.entry(session_key.clone()).or_default(),
@@ -434,6 +468,11 @@ impl Hub {
         let mut held = 0usize;
         let mut policy_seen = "allow";
         for target in targets {
+            if person {
+                // What the person writes is already approved.
+                accepted.push((target, DELIVERED.to_owned()));
+                continue;
+            }
             let Some(agent) = target.agent.clone() else {
                 // The person's own inbox is never governed by a pair policy.
                 accepted.push((target, DELIVERED.to_owned()));
@@ -535,7 +574,7 @@ impl Hub {
             from_agent: from.agent.clone(),
             from_session: from.session.clone(),
             from_turn: from.turn.clone(),
-            created_by: "agent".to_owned(),
+            created_by: if person { "user" } else { "agent" }.to_owned(),
             body: body.to_string(),
             digest: digest.clone(),
             dedupe_key: dedupe_key.clone(),
@@ -568,8 +607,8 @@ impl Hub {
         store::audit(
             &transaction,
             now,
-            "agent",
-            &from.agent,
+            if person { "user" } else { "agent" },
+            if person { "user" } else { &from.agent },
             "create",
             Some(&id),
             &json!({
@@ -594,28 +633,30 @@ impl Hub {
 
         {
             let mut state = self.lock();
-            policy::record(
-                state.session_sends.entry(session_key).or_default(),
-                now,
-                SESSION_SPAN,
-                SESSION_SENDS,
-            );
-            if wide {
-                policy::record(&mut state.wide_sends, now, WIDE_SPAN, WIDE_SENDS);
-            }
-            for target in accepted
-                .iter()
-                .filter_map(|(target, _)| target.agent.as_ref())
-            {
+            if !person {
                 policy::record(
-                    state
-                        .pair_sends
-                        .entry((from.agent.clone(), target.clone()))
-                        .or_default(),
+                    state.session_sends.entry(session_key).or_default(),
                     now,
-                    PAIR_SPAN,
-                    PAIR_SENDS,
+                    SESSION_SPAN,
+                    SESSION_SENDS,
                 );
+                if wide {
+                    policy::record(&mut state.wide_sends, now, WIDE_SPAN, WIDE_SENDS);
+                }
+                for target in accepted
+                    .iter()
+                    .filter_map(|(target, _)| target.agent.as_ref())
+                {
+                    policy::record(
+                        state
+                            .pair_sends
+                            .entry((from.agent.clone(), target.clone()))
+                            .or_default(),
+                        now,
+                        PAIR_SPAN,
+                        PAIR_SENDS,
+                    );
+                }
             }
             state.revision = state.revision.wrapping_add(1);
         }
@@ -661,7 +702,8 @@ impl Hub {
         if !items.is_empty() {
             self.bump();
         }
-        Ok(json!({"items":items,"nextCursor":next_cursor,"unread":unread,"held":held,
+        Ok(
+            json!({"items":items,"nextCursor":next_cursor,"unread":unread,"held":held,
             "notice":if held>0 {
                 Some(text(
                     "有消息在等待用户的批准，批准前不会交给收件方。",
@@ -669,7 +711,8 @@ impl Hub {
                 ))
             } else {
                 None
-            }}))
+            }}),
+        )
     }
 
     pub(crate) fn claim(
@@ -1058,8 +1101,8 @@ impl Hub {
             }
             // The person's own messages are the only rows these two touch: a
             // delivered row in an agent's inbox stays unread until that agent
-            // reads it.
-            "read" => {
+            // reads it. `ack` is the same read under the name the UI uses.
+            "read" | "ack" => {
                 let id = required_str(params, "messageId")?;
                 let transaction = ledger
                     .db
@@ -1136,6 +1179,58 @@ impl Hub {
                 self.bump();
                 Ok(json!({"read":changed}))
             }
+            // The person writes as `user`, and what they write is approved:
+            // it lands in the recipient's inbox straight away. `send` starts a
+            // message; `reply` answers one, in its thread.
+            "send" => self.send_as_person(ledger, params),
+            "reply" => {
+                let message_id = required_str(params, "messageId")?;
+                let original = store::message(ledger.db, message_id)
+                    .map_err(|error| error.to_string())?
+                    .ok_or_else(|| text("没有这条消息", "No such message"))?;
+                let to = match &original.from_session {
+                    Some(session) => format!("session:{}/{}", original.from_agent, session),
+                    None => format!("agent:{}", original.from_agent),
+                };
+                let mut send = json!({
+                    "to":to,"kind":"reply","replyTo":message_id,
+                    "text":params["text"].clone(),
+                });
+                for key in ["subject", "artifacts", "constraints"] {
+                    if let Some(value) = params.get(key) {
+                        send[key] = value.clone();
+                    }
+                }
+                let result = self.send_as_person(ledger, &send)?;
+                if result["refused"] != true {
+                    let transaction = ledger
+                        .db
+                        .unchecked_transaction()
+                        .map_err(|error| error.to_string())?;
+                    let changed = transaction
+                        .execute(
+                            "UPDATE agent_message_recipient SET state='replied',replied_at_ms=?2
+                             WHERE message_id=?1 AND to_kind='user'
+                               AND state IN ('delivered','read')",
+                            rusqlite::params![message_id, now],
+                        )
+                        .map_err(|error| error.to_string())?;
+                    store::refresh_message_state(&transaction, message_id)
+                        .map_err(|error| error.to_string())?;
+                    store::audit(
+                        &transaction,
+                        now,
+                        "user",
+                        "user",
+                        "reply",
+                        Some(message_id),
+                        &json!({"id":result["id"],"changed":changed}),
+                    )
+                    .map_err(|error| error.to_string())?;
+                    transaction.commit().map_err(|error| error.to_string())?;
+                }
+                Ok(result)
+            }
             "revoke_permission" => {
                 let from = required_str(params, "fromAgent")?;
                 let to = required_str(params, "toAgent")?;
@@ -1154,7 +1249,7 @@ impl Hub {
                 Ok(json!({"fromAgent":from,"toAgent":to,"policy":"ask"}))
             }
             other => Err(format!(
-                "{other} is not a message action; use approve, reject, read, read_all or revoke_permission"
+                "{other} is not a message action; use approve, reject, read, read_all, send, reply or revoke_permission"
             )),
         }
     }
@@ -1170,8 +1265,11 @@ impl Hub {
             params["after"].as_str(),
             params["threadId"].as_str(),
             params["heldOnly"] == true,
+            params["unreadOnly"] == true,
         )?;
-        Ok(json!({"items":items,"nextCursor":next_cursor}))
+        Ok(json!({"items":items,"nextCursor":next_cursor,
+            "counts":view::counts(ledger.db),
+            "permissions":view::permissions(ledger.db)}))
     }
 
     pub(crate) fn snapshot(&self, db: &Connection, paused: bool, enabled: bool) -> Value {
@@ -1875,7 +1973,7 @@ impl AgentHudCore {
         let enabled = self.settings["agentMessages"] == true;
         match db {
             Some(db) => self.messages.snapshot(db, paused, enabled),
-            None => json!({"revision":0,"unread":0,"held":0,"byAgent":{},
+            None => json!({"revision":0,"unread":0,"userUnread":0,"held":0,"byAgent":{},
                 "latest":[],"paused":paused}),
         }
     }
