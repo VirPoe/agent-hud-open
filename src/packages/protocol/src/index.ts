@@ -440,8 +440,8 @@ export interface RequestDelivery {
   at: string;
 }
 /** The kinds a cross-Agent message can take (design: note, request, reply,
- * handoff, broadcast). Kind is display and reply semantics; `to` decides who
- * receives it. */
+ * handoff, broadcast). Kind is display and reply semantics; the recipient
+ * list decides who receives it. */
 export type AgentMessageKind =
   "note" | "request" | "reply" | "handoff" | "broadcast";
 /** A message's own state, and a recipient's copy of it. `held` waits for a
@@ -456,129 +456,68 @@ export type AgentMessageState =
   | "completed"
   | "expired"
   | "rejected";
-/** The policy judged when the message was written. */
-export type AgentMessagePolicy = "allow" | "ask" | "auto" | "deny";
-/** A participant is a session; the Agent is one of its attributes. */
-export interface AgentMessageParticipant {
-  /** A source id, as `Session.source` writes it ("claude", "codex", "cursor",
-   * "deepseek", "antigravity", "qwen"…), or "user"/"system" for people. */
-  agent: string;
-  session?: string | null;
-  turn?: string | null;
-  /** The relay judged the caller itself; false when the client sent no
-   * session identity. */
-  verified?: boolean;
-}
-export type AgentMessageRecipientKind =
-  "session" | "agent" | "channel" | "broadcast" | "user";
+/** One recipient's copy of a message; `state` here is the truth for whether
+ * that recipient still needs to read or approve it. */
 export interface AgentMessageRecipient {
-  kind: AgentMessageRecipientKind;
+  kind: "session" | "agent" | "channel" | "broadcast" | "user";
   /** A session id, an agent id, a channel name, or ""/"user". */
   value: string;
-  agent?: string | null;
-  session?: string | null;
+  agent: string | null;
+  session: string | null;
+  state: AgentMessageState;
 }
 /** A reference passed with a message; the body never carries a transcript. */
 export interface AgentMessageArtifact {
   kind: "file" | "session" | "url" | "commit";
   value: string;
-  note?: string | null;
+  note?: string;
 }
-/** The actions a message offers here (the ones a person may take). */
-export type AgentMessageActionName =
-  "approve" | "reject" | "claim" | "ack" | "complete" | "reply";
-/** One message as the snapshot and the messages query carry it. */
+/** One message as the person's list and a snapshot's latest five show it. The
+ * body is the other agent's words, never the user's. */
 export interface AgentMessage {
   id: string;
   /** The first message's id; replies keep it. */
   threadId: string;
   replyTo?: string | null;
   kind: AgentMessageKind;
-  from: AgentMessageParticipant;
-  to?: AgentMessageRecipient | null;
-  /** The selector the sender used ("agent:codex", "channel:repo"), when Core
-   * reports it. */
-  toSelector?: string | null;
-  createdBy?: "agent" | "user" | "system";
+  from: {
+    agent: string;
+    session: string | null;
+    turn?: string | null;
+    /** The relay named a session, not only an agent. */
+    verified: boolean;
+  };
   state: AgentMessageState;
-  policy?: AgentMessagePolicy | null;
   subject?: string | null;
-  /** Body text; the snapshot's `latest` truncates it, the messages query does not. */
-  text: string;
+  /** Full text in `messages`; the snapshot's `latest` cuts it to 200 characters. */
+  text?: string | null;
   artifacts?: AgentMessageArtifact[];
   constraints?: string[];
   createdAt: string;
   expiresAt?: string | null;
   replyBy?: string | null;
-  /** Unread for the person reading this HUD. */
-  unread?: boolean;
-  actions?: AgentMessageActionName[];
-  claimedBy?: string | null;
+  /** What this session may do with it: claim, ack, reply. These are Agent
+   * actions, not the person's local actions. */
+  actions?: string[];
+  /** The recipients and their states, on the person's page and a thread. A
+   * snapshot's `latest` always carries null here. */
+  to?: AgentMessageRecipient[] | null;
 }
-/** What the inbox's left column lists: one thread, summarised. */
-export interface AgentMessageThreadSummary {
-  id: string;
-  subject: string | null;
-  unread: number;
-  held: number;
-  count: number;
-  updatedAt: string;
-  /** `held` when any message waits, else the newest message's state. */
-  state: AgentMessageState;
-  from: AgentMessageParticipant;
-  to?: AgentMessageRecipient | null;
-}
-/** The snapshot's bounded message facts: counts for the HUD, and the newest
- * five messages with their bodies cut to 200 characters. */
-export interface AgentMessagesSummary {
+/** The bounded section Core puts in every snapshot; text is cut to 200
+ * characters and only the five newest messages are listed. */
+export interface AgentMessagesSection {
+  /** Bumped by every message write, so a snapshot re-renders. */
   revision: number;
+  /** Messages waiting in an inbox, including the person's own. */
   unread: number;
+  /** Messages waiting for the person's approval. */
   held: number;
+  /** Unread messages by receiving agent, for the HUD's marks. */
   byAgent: Record<string, number>;
   latest: AgentMessage[];
+  /** New messages wait for the person until it is resumed. */
   paused: boolean;
 }
-/** A read of the message ledger: the inbox, or one thread. */
-export interface AgentMessagesQuery {
-  /** Omitted means the inbox, newest threads first. */
-  threadId?: string;
-  unreadOnly?: boolean;
-  /** Defaults to 50; Core accepts at most 50 for a thread and 20 for an inbox. */
-  limit?: number;
-  cursor?: string | null;
-}
-export interface AgentMessagesResponse {
-  kind: "messages";
-  revision: number;
-  generatedAt: string;
-  view: "inbox" | "thread";
-  items: AgentMessage[];
-  /** The inbox's threads; absent when Core returns messages only. */
-  threads?: AgentMessageThreadSummary[];
-  nextCursor: string | null;
-  unread: number;
-  held: number;
-  paused: boolean;
-}
-/** What a person may do to the channel from here. Sending and replying use
- * the same method, so the HUD keeps one write path. */
-export type AgentMessageAction =
-  | { action: "approve"; id: string; always?: boolean }
-  | { action: "reject"; id: string; reason?: string }
-  | { action: "ack"; id: string; state?: "read" | "done" }
-  | { action: "claim"; id: string }
-  | { action: "complete"; id: string; text?: string }
-  | { action: "reply"; replyTo: string; text: string; subject?: string }
-  | {
-      action: "send";
-      to: string;
-      kind: AgentMessageKind;
-      text: string;
-      subject?: string;
-      replyByMinutes?: number;
-    }
-  | { action: "pause" | "resume" }
-  | { action: "revoke_permission"; from: string; to: string };
 export interface Capability {
   id: string;
   title: string;
@@ -659,6 +598,12 @@ export interface AppSettings {
   hudTools?: boolean;
   /** The cross-Agent message channel's own switch; off by default, as hudTools is. */
   agentMessages?: boolean;
+  /** Let a message address broadcast or a channel. Off by default. */
+  agentMessagesBroadcast?: boolean;
+  /** Hold every new message for the person until resumed. */
+  agentMessagesPaused?: boolean;
+  /** Channels a broadcast may name: a name and the agents subscribed. */
+  agentMessageChannels?: Record<string, string[]>;
   /** Answer the Claude desktop app's questions on the HUD through Agent HUD's Claude Code plugin; on unless turned off. */
   claudeAnswers?: boolean;
 }
@@ -748,7 +693,7 @@ export interface Snapshot {
   approvals: Approval[];
   /** Cross-Agent message counts and the newest messages, when Core's message
    * channel is on; absent in a build without it. */
-  agentMessages?: AgentMessagesSummary;
+  agentMessages?: AgentMessagesSection;
   /** Native client receipts; queue acceptance alone is not delivery confirmation. */
   requestDeliveries?: RequestDelivery[];
   settings: AppSettings;

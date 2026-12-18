@@ -76,10 +76,10 @@ index 13a3046..f4119f8 100644
            ) : (
 diff --git a/src/packages/app/src/Messages.tsx b/src/packages/app/src/Messages.tsx
 new file mode 100644
-index 0000000..e0abc49
+index 0000000..b17c476
 --- /dev/null
 +++ b/src/packages/app/src/Messages.tsx
-@@ -0,0 +1,1613 @@
+@@ -0,0 +1,1367 @@
 +import {
 +  useCallback,
 +  useEffect,
@@ -93,9 +93,7 @@ index 0000000..e0abc49
 +} from "react";
 +import {
 +  Check,
-+  CheckCheck,
 +  Clipboard,
-+  CornerDownLeft,
 +  FileCode2,
 +  GitCommitHorizontal,
 +  Hash,
@@ -124,7 +122,6 @@ index 0000000..e0abc49
 +  AgentMessage,
 +  AgentMessageArtifact,
 +  AgentMessageKind,
-+  AgentMessageParticipant,
 +  AgentMessageRecipient,
 +  AgentMessageState,
 +  NativeMethod,
@@ -132,9 +129,8 @@ index 0000000..e0abc49
 +} from "./lib/types";
 +import {
 +  artifactSession,
-+  messageActions,
++  messageHeld,
 +  messagePreview,
-+  messageUnread,
 +  type MessageFilter,
 +  type MessageThread,
 +} from "./lib/messages";
@@ -170,13 +166,6 @@ index 0000000..e0abc49
 +  completed: ["Completed", "已完成"],
 +  expired: ["Expired", "已过期"],
 +  rejected: ["Rejected", "已拒绝"],
-+};
-+
-+const policyNames: Record<string, [string, string]> = {
-+  allow: ["Allowed", "已允许"],
-+  ask: ["Ask first", "发送前询问"],
-+  auto: ["Automatic", "自动放行"],
-+  deny: ["Denied", "已拒绝"],
 +};
 +
 +const modeNotices: Record<Exclude<MessagesMode, "live">, [string, string]> = {
@@ -287,6 +276,7 @@ index 0000000..e0abc49
 +  zh,
 +  theme,
 +  busy,
++  canAct = true,
 +  onApprove,
 +  onReject,
 +}: {
@@ -294,13 +284,18 @@ index 0000000..e0abc49
 +  zh: boolean;
 +  theme: Theme;
 +  busy: boolean;
++  /** False in preview, degraded or unavailable mode: the local action needs
++   * the running engine. */
++  canAct?: boolean;
 +  onApprove: (always: boolean) => void;
 +  onReject: () => void;
 +}) {
 +  const t = (en: string, cn: string) => (zh ? cn : en);
 +  const [always, setAlways] = useState(false);
 +  const from = agentLabel(message.from, zh);
-+  const to = recipientLabel(message.to, message.toSelector, zh);
++  const to = recipientLabel(message.to, zh);
++  const pair = message.to?.length ? `${from} → ${to}` : from;
++  const disabled = busy || !canAct;
 +  return (
 +    <div
 +      style={{
@@ -322,11 +317,21 @@ index 0000000..e0abc49
 +        />
 +        <span style={{ fontSize: 11.5, lineHeight: 1.45, color: theme.text }}>
 +          {t(
-+            `Held by the ask policy. ${from} → ${to} waits for your approval before anyone receives it.`,
-+            `被“发送前询问”策略拦下：${from} → ${to}，批准后才会送达。`,
++            `Held for your approval. ${pair} waits before anyone receives it.`,
++            `此消息等待你批准：${pair}，批准后才会送达。`,
 +          )}
 +        </span>
 +      </div>
++      {!canAct && (
++        <span
++          style={{ fontSize: 10.5, lineHeight: 1.4, color: theme.secondary }}
++        >
++          {t(
++            "Approval needs the local engine; this preview can’t deliver the message.",
++            "批准需要本地引擎运行；预览模式下无法真正送达。",
++          )}
++        </span>
++      )}
 +      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
 +        <label
 +          style={{
@@ -335,35 +340,35 @@ index 0000000..e0abc49
 +            gap: 5,
 +            fontSize: 11,
 +            color: theme.secondary,
-+            cursor: busy ? "default" : "pointer",
++            cursor: disabled ? "default" : "pointer",
 +          }}
 +        >
 +          <input
 +            type="checkbox"
 +            checked={always}
-+            disabled={busy}
++            disabled={disabled}
 +            onChange={(event) => setAlways(event.target.checked)}
 +            style={{ width: 12, height: 12, margin: 0 }}
 +          />
-+          {t(`Always allow ${from} → ${to}`, `总是允许 ${from} → ${to}`)}
++          {t(`Always allow ${pair}`, `总是允许 ${pair}`)}
 +        </label>
 +        <span style={{ flex: 1 }} />
 +        <button
 +          type="button"
-+          disabled={busy}
++          disabled={disabled}
 +          onClick={onReject}
 +          className="messages-action"
-+          style={compactButton(theme, "deny", busy)}
++          style={compactButton(theme, "deny", disabled)}
 +        >
 +          <X size={10} strokeWidth={2.6} aria-hidden="true" />
 +          {t("Reject", "拒绝")}
 +        </button>
 +        <button
 +          type="button"
-+          disabled={busy}
++          disabled={disabled}
 +          onClick={() => onApprove(always)}
 +          className="messages-action"
-+          style={compactButton(theme, "allow", busy)}
++          style={compactButton(theme, "allow", disabled)}
 +        >
 +          <Check size={10} strokeWidth={2.6} aria-hidden="true" />
 +          {t("Approve", "批准")}
@@ -392,7 +397,7 @@ index 0000000..e0abc49
 +      fontSize: 11,
 +      fontWeight: 500,
 +      cursor: busy ? "default" : "pointer",
-+      opacity: busy ? 0.6 : 1,
++      opacity: busy ? 0.45 : 1,
 +    } as CSSProperties;
 +  if (tone === "deny")
 +    return {
@@ -408,7 +413,7 @@ index 0000000..e0abc49
 +      fontSize: 11,
 +      fontWeight: 500,
 +      cursor: busy ? "default" : "pointer",
-+      opacity: busy ? 0.6 : 1,
++      opacity: busy ? 0.45 : 1,
 +    } as CSSProperties;
 +  return {
 +    display: "inline-flex",
@@ -423,45 +428,49 @@ index 0000000..e0abc49
 +    fontSize: 11,
 +    fontWeight: 500,
 +    cursor: busy ? "default" : "pointer",
-+    opacity: busy ? 0.6 : 1,
++    opacity: busy ? 0.45 : 1,
 +  } as CSSProperties;
 +}
 +
-+function agentLabel(participant: AgentMessageParticipant, zh: boolean) {
++function agentLabel(participant: AgentMessage["from"], zh: boolean) {
 +  if (participant.agent === "user") return zh ? "你" : "You";
 +  if (participant.agent === "system") return zh ? "系统" : "System";
 +  return agentVendorName(participant.agent);
 +}
 +
-+function participantLine(participant: AgentMessageParticipant, zh: boolean) {
++function participantLine(participant: AgentMessage["from"], zh: boolean) {
 +  const name = agentLabel(participant, zh);
 +  const session = shortSession(participant.session);
 +  return session ? `${name} · ${session}` : name;
 +}
 +
-+function recipientLabel(
-+  recipient: AgentMessageRecipient | null | undefined,
-+  selector: string | null | undefined,
-+  zh: boolean,
-+) {
-+  const value =
-+    recipient ??
-+    (selector ? { kind: "agent" as const, value: selector } : null);
-+  if (!value) return zh ? "未知收件人" : "Unknown recipient";
-+  switch (value.kind) {
++function recipientOne(recipient: AgentMessageRecipient, zh: boolean) {
++  switch (recipient.kind) {
 +    case "user":
 +      return zh ? "你" : "You";
 +    case "broadcast":
 +      return zh ? "全部智能体" : "All agents";
 +    case "channel":
-+      return `#${value.value}`;
++      return `#${recipient.value}`;
 +    case "session":
-+      return `${agentVendorName(value.agent ?? value.value.split("/")[0])} · ${shortSession(value.session ?? value.value) ?? ""}`;
++      return `${agentVendorName(recipient.agent ?? recipient.value.split("/")[0] ?? recipient.value)} · ${
++        shortSession(recipient.session ?? recipient.value) ?? ""
++      }`;
 +    default:
 +      return zh
-+        ? `${agentVendorName(value.value)}（任一会话）`
-+        : `${agentVendorName(value.value)} (any session)`;
++        ? `${agentVendorName(recipient.agent ?? recipient.value)}（任一会话）`
++        : `${agentVendorName(recipient.agent ?? recipient.value)} (any session)`;
 +  }
++}
++
++function recipientLabel(
++  recipients: AgentMessageRecipient[] | null | undefined,
++  zh: boolean,
++) {
++  if (!recipients?.length) return zh ? "未知收件人" : "Unknown recipient";
++  const labels = recipients.map((recipient) => recipientOne(recipient, zh));
++  if (labels.length <= 2) return labels.join(zh ? "、" : ", ");
++  return `${labels.slice(0, 2).join(zh ? "、" : ", ")} +${labels.length - 2}`;
 +}
 +
 +export default function Messages({
@@ -477,18 +486,15 @@ index 0000000..e0abc49
 +  const [filter, setFilter] = useState<MessageFilter>("all");
 +  const [search, setSearch] = useState("");
 +  const [status, setStatus] = useState<string | null>(null);
-+  const [compose, setCompose] = useState(false);
-+  const [replyText, setReplyText] = useState("");
-+  const [replyTo, setReplyTo] = useState<string | null>(null);
 +  const [channelOn, setChannelOn] = useState(
 +    snapshot.settings.agentMessages !== false,
 +  );
 +  const listRef = useRef<HTMLUListElement>(null);
 +  const threadRef = useRef<HTMLDivElement>(null);
-+  const composerRef = useRef<HTMLTextAreaElement>(null);
 +  const messages = useMessages({ snapshot, active, filter, search, action });
 +  const { selected, selectedId, visibleThreads } = messages;
-+  const readOnly = messages.mode === "unavailable";
++  const canAct = messages.mode === "live";
++  const readOnly = !canAct;
 +
 +  useEffect(() => {
 +    setChannelOn(snapshot.settings.agentMessages !== false);
@@ -499,12 +505,6 @@ index 0000000..e0abc49
 +    const timer = setTimeout(() => setStatus(null), 4000);
 +    return () => clearTimeout(timer);
 +  }, [status]);
-+
-+  useEffect(() => {
-+    setReplyTo(null);
-+    setReplyText("");
-+    setCompose(false);
-+  }, [selectedId]);
 +
 +  const scrollToEnd = useCallback(() => {
 +    const element = threadRef.current;
@@ -537,27 +537,6 @@ index 0000000..e0abc49
 +    },
 +    [action, t],
 +  );
-+
-+  const target =
-+    replyTo ??
-+    selected?.messages.filter((message) => message.from.agent !== "user").at(-1)
-+      ?.id ??
-+    selected?.messages.at(-1)?.id ??
-+    null;
-+  const targetMessage = selected?.messages.find(
-+    (message) => message.id === target,
-+  );
-+
-+  const sendReply = useCallback(async () => {
-+    if (!target || !replyText.trim()) return;
-+    const ok = await messages.reply(target, replyText.trim());
-+    if (ok) {
-+      setReplyText("");
-+      setReplyTo(null);
-+      setStatus(t("Reply sent", "回复已发送"));
-+      requestAnimationFrame(scrollToEnd);
-+    }
-+  }, [messages, replyText, scrollToEnd, t, target]);
 +
 +  const toggleChannel = useCallback(
 +    async (next: boolean) => {
@@ -692,10 +671,11 @@ index 0000000..e0abc49
 +            variant="outline"
 +            size="sm"
 +            className="messages-new"
-+            onClick={() => {
-+              setCompose(true);
-+              setReplyTo(null);
-+            }}
++            disabled
++            title={t(
++              "Sending as the person needs a local send action; agents send through hud_message_send.",
++              "以人的身份发送需要后端提供本地发送动作；智能体通过 hud_message_send 发送。",
++            )}
 +          >
 +            <MessageSquarePlus size={12} aria-hidden="true" />
 +            {t("New message", "新消息")}
@@ -800,7 +780,7 @@ index 0000000..e0abc49
 +                            <span className="sr-only">
 +                              {t(" to ", " 发给 ")}
 +                            </span>
-+                            {recipientLabel(thread.to, null, zh)}
++                            {recipientLabel(thread.to, zh)}
 +                          </span>
 +                        </span>
 +                        <span className="messages-row-tags">
@@ -844,6 +824,20 @@ index 0000000..e0abc49
 +                ))}
 +              </ul>
 +            )}
++            {messages.hasMore && (
++              <div className="messages-load-more">
++                <Button
++                  variant="outline"
++                  size="sm"
++                  disabled={messages.loadingMore}
++                  onClick={messages.loadMore}
++                >
++                  {messages.loadingMore
++                    ? t("Loading…", "加载中…")
++                    : t("Load older messages", "加载更早的消息")}
++                </Button>
++              </div>
++            )}
 +          </div>
 +          <div className="messages-sidebar-foot">
 +            {notice && (
@@ -866,6 +860,19 @@ index 0000000..e0abc49
 +                </Button>
 +              </p>
 +            )}
++            <p
++              className="messages-backend-gap"
++              role="note"
++              title={t(
++                "Person-side send, reply and read-ack are not in the local API yet.",
++                "人侧发送、回复与已读回执尚未进入本地接口。",
++              )}
++            >
++              {t(
++                "Person send/reply/ack: not in the local API yet",
++                "人侧发送/回复/已读：本地接口未提供",
++              )}
++            </p>
 +            {snapshot.settings.agentMessages !== undefined && (
 +              <label className="messages-channel-toggle">
 +                <span>
@@ -897,29 +904,11 @@ index 0000000..e0abc49
 +          role="region"
 +          aria-label={t("Message detail", "消息详情")}
 +        >
-+          {compose ? (
-+            <Composer
-+              zh={zh}
-+              theme={theme}
-+              busy={messages.acting === "send"}
-+              error={messages.actionError}
-+              onCancel={() => {
-+                setCompose(false);
-+                messages.clearActionError();
-+              }}
-+              onSend={async (draft) => {
-+                const ok = await messages.send(draft);
-+                if (ok) {
-+                  setCompose(false);
-+                  setStatus(t("Message sent", "消息已发送"));
-+                }
-+              }}
-+            />
-+          ) : !selected ? (
++          {!selected ? (
 +            <div className="messages-empty-detail">
 +              <MailOpen size={26} color={theme.tertiary} aria-hidden="true" />
 +              <strong>
-+                {readOnly
++                {messages.mode === "unavailable"
 +                  ? t(
 +                      "The message channel is not available yet.",
 +                      "消息通道尚未就绪。",
@@ -928,19 +917,10 @@ index 0000000..e0abc49
 +              </strong>
 +              <span style={{ color: theme.secondary }}>
 +                {t(
-+                  "Messages from other agents wait here until you read or approve them.",
-+                  "其他智能体发来的消息会停在这里，等你阅读或批准。",
++                  "Messages from other agents wait here until you approve them.",
++                  "其他智能体发来的消息会停在这里，等你批准。",
 +                )}
 +              </span>
-+              {!readOnly && (
-+                <Button
-+                  variant="outline"
-+                  size="sm"
-+                  onClick={() => setCompose(true)}
-+                >
-+                  {t("Write a message", "写一条消息")}
-+                </Button>
-+              )}
 +            </div>
 +          ) : (
 +            <ThreadView
@@ -950,26 +930,25 @@ index 0000000..e0abc49
 +              now={now}
 +              light={light}
 +              busy={messages.acting}
++              canAct={canAct}
 +              detailLoading={messages.detailLoading}
-+              target={targetMessage ?? null}
-+              replyText={replyText}
-+              onReplyText={setReplyText}
-+              composerRef={composerRef}
++              detailError={messages.detailError}
++              detailHasMore={messages.detailHasMore}
++              loadingMore={messages.loadingMore}
 +              scrollRef={threadRef}
-+              onReplyTo={(id) => {
-+                setReplyTo(id);
-+                setReplyText("");
-+                requestAnimationFrame(() => composerRef.current?.focus());
-+              }}
-+              onCancelReplyTo={() => setReplyTo(null)}
++              onLoadMore={messages.loadMoreThread}
 +              onCopy={copy}
 +              onOpenSession={openSession}
-+              onApprove={(id, always) => void messages.approve(id, always)}
-+              onReject={(id) => void messages.reject(id)}
-+              onAck={(id, state) => void messages.ack(id, state)}
-+              onClaim={(id) => void messages.claim(id)}
-+              onComplete={(id) => void messages.complete(id)}
-+              onSendReply={sendReply}
++              onApprove={(id, always) => {
++                void messages.approve(id, always).then((ok) => {
++                  if (ok) setStatus(t("Message approved", "消息已批准"));
++                });
++              }}
++              onReject={(id) => {
++                void messages.reject(id).then((ok) => {
++                  if (ok) setStatus(t("Message rejected", "消息已拒绝"));
++                });
++              }}
 +            />
 +          )}
 +          <div className="messages-status" role="status" aria-live="polite">
@@ -1002,21 +981,16 @@ index 0000000..e0abc49
 +  light,
 +  busy,
 +  detailLoading,
-+  target,
-+  replyText,
-+  onReplyText,
-+  composerRef,
++  canAct,
++  detailError,
++  detailHasMore,
++  loadingMore,
 +  scrollRef,
-+  onReplyTo,
-+  onCancelReplyTo,
++  onLoadMore,
 +  onCopy,
 +  onOpenSession,
 +  onApprove,
 +  onReject,
-+  onAck,
-+  onClaim,
-+  onComplete,
-+  onSendReply,
 +}: {
 +  thread: MessageThread;
 +  zh: boolean;
@@ -1024,43 +998,23 @@ index 0000000..e0abc49
 +  now: number;
 +  light: boolean;
 +  busy: string | null;
++  canAct: boolean;
 +  detailLoading: boolean;
-+  target: AgentMessage | null;
-+  replyText: string;
-+  onReplyText: (value: string) => void;
-+  composerRef: RefObject<HTMLTextAreaElement | null>;
++  detailError: string | null;
++  detailHasMore: boolean;
++  loadingMore: boolean;
 +  scrollRef: RefObject<HTMLDivElement | null>;
-+  onReplyTo: (id: string) => void;
-+  onCancelReplyTo: () => void;
++  onLoadMore: () => void;
 +  onCopy: (text: string) => void;
 +  onOpenSession: (id: string) => void;
 +  onApprove: (id: string, always: boolean) => void;
 +  onReject: (id: string) => void;
-+  onAck: (id: string, state: "read" | "done") => void;
-+  onClaim: (id: string) => void;
-+  onComplete: (id: string) => void;
-+  onSendReply: () => void;
 +}) {
 +  const t = (en: string, cn: string) => (zh ? cn : en);
 +  const first = thread.messages[0];
 +  const last = thread.messages.at(-1);
-+  const policyMessage =
-+    [...thread.messages]
-+      .reverse()
-+      .find((message) => message.from.agent !== "user") ?? first;
-+  const replyTarget = target ?? last ?? null;
-+  const canReply = Boolean(
-+    replyTarget &&
-+    replyTarget.state !== "expired" &&
-+    replyTarget.state !== "rejected",
-+  );
-+  const replyBy = replyTarget?.replyBy
-+    ? exactTime(replyTarget.replyBy, zh)
-+    : null;
++  const replyBy = last?.replyBy ? exactTime(last.replyBy, zh) : null;
 +  const expires = last?.expiresAt ? exactTime(last.expiresAt, zh) : null;
-+  const unread = thread.messages.filter(
-+    (message) => messageUnread(message) && message.state !== "held",
-+  );
 +
 +  return (
 +    <>
@@ -1077,19 +1031,6 @@ index 0000000..e0abc49
 +              <Chip color={stateColor(theme, thread.state)}>
 +                {stateNames[thread.state][zh ? 1 : 0]}
 +              </Chip>
-+              {policyMessage?.policy && (
-+                <Chip
-+                  color={
-+                    policyMessage.policy === "deny"
-+                      ? red(theme)
-+                      : theme.secondary
-+                  }
-+                >
-+                  {t("Policy", "策略")}:{" "}
-+                  {policyNames[policyMessage.policy]?.[zh ? 1 : 0] ??
-+                    policyMessage.policy}
-+                </Chip>
-+              )}
 +            </div>
 +            <h2 id="message-thread-heading">
 +              {messagePreview(thread.subject, 160) ||
@@ -1102,7 +1043,7 @@ index 0000000..e0abc49
 +              <span>{participantLine(thread.from, zh)}</span>
 +              <span aria-hidden="true"> → </span>
 +              <span className="sr-only">{t(" to ", " 发给 ")}</span>
-+              <span>{recipientLabel(thread.to, first?.toSelector, zh)}</span>
++              <span>{recipientLabel(thread.to, zh)}</span>
 +              <span aria-hidden="true"> · </span>
 +              <span>{whenLabel(thread.updatedAt, now, zh)}</span>
 +              {replyBy && (
@@ -1126,26 +1067,28 @@ index 0000000..e0abc49
 +            </p>
 +          </div>
 +          <div className="messages-thread-tools">
-+            {unread.length > 1 && (
++            {detailHasMore && (
 +              <Button
 +                variant="outline"
 +                size="sm"
-+                disabled={Boolean(busy)}
-+                onClick={() => {
-+                  for (const message of unread) onAck(message.id, "read");
-+                }}
++                disabled={loadingMore}
++                onClick={onLoadMore}
++                title={t(
++                  "Read the next page of this thread",
++                  "读取此线程的下一页",
++                )}
 +              >
-+                <CheckCheck size={11} aria-hidden="true" />
-+                {t("Mark all read", "全部标为已读")}
++                {loadingMore
++                  ? t("Loading…", "加载中…")
++                  : t("Load older", "加载更早")}
 +              </Button>
 +            )}
 +            <Button
 +              variant="outline"
 +              size="sm"
-+              disabled={!last}
++              disabled={!last?.text}
 +              onClick={() => {
-+                const message = replyTarget ?? last;
-+                if (message) onCopy(message.text);
++                if (last?.text) onCopy(last.text);
 +              }}
 +            >
 +              <Clipboard size={11} aria-hidden="true" />
@@ -1165,6 +1108,18 @@ index 0000000..e0abc49
 +        {detailLoading && (
 +          <p className="messages-hint" role="status">
 +            {t("Reading the thread…", "正在读取线程…")}
++          </p>
++        )}
++        {detailError && (
++          <p
++            className="messages-hint"
++            role="alert"
++            style={{ color: red(theme) }}
++          >
++            {t(
++              "Couldn’t read the rest of the thread.",
++              "无法读取线程的其余部分。",
++            )}
 +          </p>
 +        )}
 +      </div>
@@ -1188,85 +1143,51 @@ index 0000000..e0abc49
 +            now={now}
 +            light={light}
 +            busy={Boolean(busy)}
-+            isReplyTarget={message.id === replyTarget?.id}
-+            onReplyTo={onReplyTo}
++            canAct={canAct}
 +            onCopy={onCopy}
 +            onOpenSession={onOpenSession}
 +            onApprove={onApprove}
 +            onReject={onReject}
-+            onAck={onAck}
-+            onClaim={onClaim}
-+            onComplete={onComplete}
 +          />
 +        ))}
 +      </div>
 +
 +      <div
-+        className="messages-composer"
++        className="messages-composer messages-composer-disabled"
++        aria-disabled="true"
 +        style={{ borderTop: `1px solid ${theme.divider}` }}
 +      >
-+        {replyTarget && (
-+          <div className="messages-reply-to" style={{ color: theme.secondary }}>
-+            <CornerDownLeft size={11} aria-hidden="true" />
-+            <span>
-+              {t("Reply to ", "回复 ")}
-+              <strong style={{ color: theme.text }}>
-+                {participantLine(replyTarget.from, zh)}
-+              </strong>
-+            </span>
-+            <span style={{ flex: 1 }} />
-+            <button
-+              type="button"
-+              className="messages-icon-button"
-+              aria-label={t("Clear reply target", "清除回复对象")}
-+              onClick={onCancelReplyTo}
-+              style={{ color: theme.secondary }}
-+            >
-+              <X size={10} aria-hidden="true" />
-+            </button>
-+          </div>
-+        )}
 +        <textarea
-+          ref={composerRef}
-+          value={replyText}
-+          disabled={!canReply || busy === "reply"}
-+          onChange={(event) => onReplyText(event.target.value)}
-+          onKeyDown={(event) => {
-+            if (
-+              event.key === "Enter" &&
-+              (event.metaKey || event.ctrlKey) &&
-+              !event.nativeEvent.isComposing
-+            ) {
-+              event.preventDefault();
-+              onSendReply();
-+            } else if (event.key === "Escape") {
-+              event.preventDefault();
-+              onReplyText("");
-+            }
-+          }}
++          disabled
++          rows={2}
 +          aria-label={t("Reply as yourself", "以你的身份回复")}
-+          placeholder={
-+            canReply
-+              ? t("Reply as yourself. ⌘↵ sends.", "以你的身份回复，⌘↵ 发送。")
-+              : t("This thread is closed.", "这个线程已关闭。")
-+          }
++          placeholder={t(
++            "Person-side reply is not available yet.",
++            "人侧回复尚未提供。",
++          )}
 +          style={{
 +            border: `1px solid ${theme.border}`,
 +            background: theme.light ? "#fff" : "#1c1c1e",
-+            color: theme.text,
++            color: theme.tertiary,
++            cursor: "not-allowed",
 +          }}
 +        />
 +        <div className="messages-composer-actions">
 +          <span style={{ color: theme.tertiary }}>
 +            {t(
-+              "A reply goes to the whole thread; it never enters another agent’s transcript.",
-+              "回复只进入本线程，不会写入其他智能体的 transcript。",
++              "Agents can reply through hud_message_reply; the local API does not expose a person-side reply, so this box is read-only.",
++              "智能体可通过 hud_message_reply 回复；本地接口不提供人侧回复，因此此框为只读。",
 +            )}
 +          </span>
 +          <Button
 +            size="sm"
-+            disabled={!canReply || !replyText.trim() || busy === "reply"}
-+            onClick={onSendReply}
++            variant="outline"
++            disabled
++            style={{ opacity: 0.55 }}
++            title={t(
++              "Needs a local person-side reply action",
++              "需要后端提供本地人侧回复动作",
++            )}
 +          >
 +            {t("Send reply", "发送回复")}
 +          </Button>
@@ -1283,15 +1204,11 @@ index 0000000..e0abc49
 +  now,
 +  light,
 +  busy,
-+  isReplyTarget,
-+  onReplyTo,
++  canAct,
 +  onCopy,
 +  onOpenSession,
 +  onApprove,
 +  onReject,
-+  onAck,
-+  onClaim,
-+  onComplete,
 +}: {
 +  message: AgentMessage;
 +  zh: boolean;
@@ -1299,29 +1216,23 @@ index 0000000..e0abc49
 +  now: number;
 +  light: boolean;
 +  busy: boolean;
-+  isReplyTarget: boolean;
-+  onReplyTo: (id: string) => void;
++  canAct: boolean;
 +  onCopy: (text: string) => void;
 +  onOpenSession: (id: string) => void;
 +  onApprove: (id: string, always: boolean) => void;
 +  onReject: (id: string) => void;
-+  onAck: (id: string, state: "read" | "done") => void;
-+  onClaim: (id: string) => void;
-+  onComplete: (id: string) => void;
 +}) {
 +  const t = (en: string, cn: string) => (zh ? cn : en);
 +  const user = message.from.agent === "user";
-+  const actions = messageActions(message);
-+  const unread = messageUnread(message) && message.state !== "held";
 +  return (
 +    <article
-+      className={`messages-bubble${user ? " is-user" : ""}${isReplyTarget ? " is-target" : ""}`}
++      className={`messages-bubble${user ? " is-user" : ""}`}
 +      aria-label={t(
 +        `Message from ${agentLabel(message.from, zh)}`,
 +        `来自 ${agentLabel(message.from, zh)} 的消息`,
 +      )}
 +      style={{
-+        border: `1px solid ${isReplyTarget ? `${theme.action}66` : theme.border}`,
++        border: `1px solid ${theme.border}`,
 +        background: theme.light ? "#fff" : "rgba(255,255,255,.05)",
 +      }}
 +    >
@@ -1363,7 +1274,12 @@ index 0000000..e0abc49
 +      </header>
 +
 +      <div className="messages-bubble-body">
-+        {inlineMarkdown(message.text).map((line, index) => (
++        {!message.text && (
++          <p style={{ color: theme.tertiary }}>
++            {t("The body was purged.", "正文已清除。")}
++          </p>
++        )}
++        {inlineMarkdown(message.text ?? "").map((line, index) => (
 +          <p key={index}>
 +            {line.length === 0
 +              ? "\u00a0"
@@ -1426,61 +1342,27 @@ index 0000000..e0abc49
 +        </div>
 +      )}
 +
-+      {message.state === "held" && (
++      {messageHeld(message) && (
 +        <HeldMessageActions
 +          message={message}
 +          zh={zh}
 +          theme={theme}
 +          busy={busy}
++          canAct={canAct}
 +          onApprove={(force) => onApprove(message.id, force)}
 +          onReject={() => onReject(message.id)}
 +        />
 +      )}
 +
 +      <footer className="messages-bubble-actions">
-+        {unread && (
-+          <Button
-+            variant="outline"
-+            size="sm"
-+            disabled={busy}
-+            onClick={() => onAck(message.id, "read")}
-+          >
-+            <Check size={11} aria-hidden="true" />
-+            {t("Mark read", "标为已读")}
-+          </Button>
-+        )}
-+        {actions.includes("claim") && (
-+          <Button
-+            variant="outline"
-+            size="sm"
-+            disabled={busy}
-+            onClick={() => onClaim(message.id)}
-+          >
-+            {t("Claim", "认领")}
-+          </Button>
-+        )}
-+        {actions.includes("complete") && (
-+          <Button
-+            variant="outline"
-+            size="sm"
-+            disabled={busy}
-+            onClick={() => onComplete(message.id)}
-+          >
-+            <CheckCheck size={11} aria-hidden="true" />
-+            {t("Complete", "完成")}
-+          </Button>
-+        )}
-+        {actions.includes("reply") && (
-+          <Button
-+            variant="ghost"
-+            size="sm"
-+            disabled={busy}
-+            onClick={() => onReplyTo(message.id)}
-+          >
-+            {t("Reply", "回复")}
-+          </Button>
-+        )}
-+        <Button variant="ghost" size="sm" onClick={() => onCopy(message.text)}>
++        <Button
++          variant="ghost"
++          size="sm"
++          disabled={!message.text}
++          onClick={() => {
++            if (message.text) onCopy(message.text);
++          }}
++        >
 +          <Clipboard size={11} aria-hidden="true" />
 +          {t("Copy", "复制")}
 +        </Button>
@@ -1494,13 +1376,8 @@ index 0000000..e0abc49
 +          </Button>
 +        )}
 +        <span style={{ flex: 1 }} />
-+        {message.policy && (
-+          <Chip
-+            color={message.policy === "deny" ? red(theme) : theme.secondary}
-+            title={t("Policy when written", "写入时的策略")}
-+          >
-+            {policyNames[message.policy]?.[zh ? 1 : 0] ?? message.policy}
-+          </Chip>
++        {message.to?.some((recipient) => recipient.state === "held") && (
++          <Chip color={theme.warning}>{t("Held", "待批准")}</Chip>
 +        )}
 +      </footer>
 +    </article>
@@ -1570,140 +1447,17 @@ index 0000000..e0abc49
 +    </button>
 +  );
 +}
-+
-+function Composer({
-+  zh,
-+  theme,
-+  busy,
-+  error,
-+  onCancel,
-+  onSend,
-+}: {
-+  zh: boolean;
-+  theme: Theme;
-+  busy: boolean;
-+  error: string | null;
-+  onCancel: () => void;
-+  onSend: (draft: {
-+    to: string;
-+    kind: AgentMessageKind;
-+    text: string;
-+    subject?: string;
-+  }) => void;
-+}) {
-+  const t = (en: string, cn: string) => (zh ? cn : en);
-+  const [to, setTo] = useState("agent:codex");
-+  const [kind, setKind] = useState<AgentMessageKind>("note");
-+  const [subject, setSubject] = useState("");
-+  const [text, setText] = useState("");
-+  const valid = to.trim().length > 0 && text.trim().length > 0;
-+  return (
-+    <form
-+      className="messages-compose"
-+      onSubmit={(event) => {
-+        event.preventDefault();
-+        if (!valid) return;
-+        onSend({
-+          to: to.trim(),
-+          kind,
-+          text: text.trim(),
-+          ...(subject.trim() ? { subject: subject.trim() } : {}),
-+        });
-+      }}
-+    >
-+      <h2>{t("New message", "新消息")}</h2>
-+      <p style={{ color: theme.secondary }}>
-+        {t(
-+          "Sent as you. It lands in another agent’s inbox; it never enters its transcript.",
-+          "以你的身份发送，消息进入对方收件箱，不会注入其 transcript。",
-+        )}
-+      </p>
-+      <label className="messages-field">
-+        <span>{t("To", "收件人")}</span>
-+        <Input
-+          value={to}
-+          onChange={(event) => setTo(event.target.value)}
-+          spellCheck={false}
-+          autoComplete="off"
-+          placeholder={t(
-+            "agent:codex, session:claude/<id>, channel:repo, user",
-+            "agent:codex、session:claude/<id>、channel:repo、user",
-+          )}
-+          aria-label={t("Recipient", "收件人")}
-+        />
-+      </label>
-+      <label className="messages-field">
-+        <span>{t("Kind", "类型")}</span>
-+        <select
-+          value={kind}
-+          onChange={(event) => setKind(event.target.value as AgentMessageKind)}
-+          aria-label={t("Message kind", "消息类型")}
-+          style={{
-+            height: 28,
-+            borderRadius: 6,
-+            border: `1px solid ${theme.border}`,
-+            background: theme.light ? "#fff" : "#1c1c1e",
-+            color: theme.text,
-+            fontSize: 12,
-+            padding: "0 8px",
-+          }}
-+        >
-+          {(Object.keys(kindNames) as AgentMessageKind[]).map((value) => (
-+            <option key={value} value={value}>
-+              {kindNames[value][zh ? 1 : 0]}
-+            </option>
-+          ))}
-+        </select>
-+      </label>
-+      <label className="messages-field">
-+        <span>{t("Subject", "主题")}</span>
-+        <Input
-+          value={subject}
-+          onChange={(event) => setSubject(event.target.value)}
-+          aria-label={t("Subject", "主题")}
-+        />
-+      </label>
-+      <label className="messages-field">
-+        <span>{t("Message", "正文")}</span>
-+        <textarea
-+          value={text}
-+          onChange={(event) => setText(event.target.value)}
-+          aria-label={t("Message body", "消息正文")}
-+          rows={6}
-+          style={{
-+            border: `1px solid ${theme.border}`,
-+            background: theme.light ? "#fff" : "#1c1c1e",
-+            color: theme.text,
-+          }}
-+        />
-+      </label>
-+      {error && (
-+        <p role="alert" style={{ color: red(theme), fontSize: 11 }}>
-+          {error}
-+        </p>
-+      )}
-+      <div className="messages-compose-actions">
-+        <Button type="button" variant="outline" size="sm" onClick={onCancel}>
-+          {t("Cancel", "取消")}
-+        </Button>
-+        <Button type="submit" size="sm" disabled={!valid || busy}>
-+          {t("Send", "发送")}
-+        </Button>
-+      </div>
-+    </form>
-+  );
-+}
 diff --git a/src/packages/app/src/lib/messages-fixture.ts b/src/packages/app/src/lib/messages-fixture.ts
 new file mode 100644
-index 0000000..d2b35f6
+index 0000000..599be48
 --- /dev/null
 +++ b/src/packages/app/src/lib/messages-fixture.ts
-@@ -0,0 +1,175 @@
-+/* A typed stand-in for the message ledger while Core's channel is being
-+ * landed in another change. It uses exactly the fields the snapshot's
-+ * `agentMessages` and the `messages` method promise, so the adapter can swap
-+ * the source without touching the page. Preview builds only: a running app
-+ * never shows these rows as if they were real. */
+@@ -0,0 +1,204 @@
++/* A typed stand-in for the message ledger while the local engine is not
++ * running (browser preview only). It uses exactly the fields the `messages`
++ * page promises — full body, recipients with their own states — so the adapter
++ * can swap the source without touching the page. A running app never shows
++ * these rows as if they were real. */
 +import type { AgentMessage } from "./types";
 +
 +const iso = (at: number) => new Date(at).toISOString();
@@ -1711,7 +1465,7 @@ index 0000000..d2b35f6
 +const hour = 60 * minute;
 +const day = 24 * hour;
 +
-+/** Nine messages across six threads: a held handoff, a request awaiting a
++/** Eight messages across six threads: a held handoff, a request awaiting a
 + * reply, an unverified note, a channel broadcast, an expired request and a
 + * rejected one. */
 +export function messageFixture(now = Date.now()): AgentMessage[] {
@@ -1721,11 +1475,16 @@ index 0000000..d2b35f6
 +      threadId: "m_1734500000_12",
 +      kind: "handoff",
 +      from: { agent: "claude", session: "9f2c4a", verified: true },
-+      to: { kind: "agent", value: "codex" },
-+      toSelector: "agent:codex",
-+      createdBy: "agent",
++      to: [
++        {
++          kind: "agent",
++          value: "codex",
++          agent: "codex",
++          session: null,
++          state: "held",
++        },
++      ],
 +      state: "held",
-+      policy: "ask",
 +      subject: "交接：支付回调重构",
 +      text: "我已改完 `core/src/messages` 的写入路径，下一步是 MCP 工具接线。\n\n请接着做 `host/src/tools.rs` 的分派，并保持 `caller()` 是唯一身份来源。",
 +      artifacts: [
@@ -1740,24 +1499,23 @@ index 0000000..d2b35f6
 +      createdAt: iso(now - 12 * minute),
 +      expiresAt: iso(now + 7 * day),
 +      replyBy: iso(now + 4 * hour),
-+      unread: true,
-+      actions: ["approve", "reject", "reply"],
++      actions: [],
 +    },
 +    {
 +      id: "m_1734496000_41",
 +      threadId: "m_1734496000_41",
 +      kind: "request",
 +      from: { agent: "codex", session: "th_7a1", verified: true },
-+      to: {
-+        kind: "session",
-+        value: "9f2c4a",
-+        agent: "claude",
-+        session: "9f2c4a",
-+      },
-+      toSelector: "session:claude/9f2c4a",
-+      createdBy: "agent",
++      to: [
++        {
++          kind: "session",
++          value: "9f2c4a",
++          agent: "claude",
++          session: "9f2c4a",
++          state: "delivered",
++        },
++      ],
 +      state: "delivered",
-+      policy: "allow",
 +      subject: "确认 API 契约：threadId 是否等于首条消息 id",
 +      text: "`hud_message_reply` 返回的 `threadId` 是否始终等于首条消息 id？如果回复里允许分叉，我需要按 `replyTo` 递归取线程。",
 +      artifacts: [
@@ -1767,26 +1525,29 @@ index 0000000..d2b35f6
 +      createdAt: iso(now - 35 * minute),
 +      expiresAt: iso(now + 25 * minute),
 +      replyBy: iso(now + 41 * minute),
-+      unread: true,
-+      actions: ["ack", "reply"],
++      actions: ["claim", "ack"],
 +    },
 +    {
 +      id: "m_1734488000_08",
 +      threadId: "m_1734488000_08",
 +      kind: "note",
 +      from: { agent: "cursor", session: null, verified: false },
-+      to: { kind: "user", value: "user" },
-+      toSelector: "user",
-+      createdBy: "agent",
++      to: [
++        {
++          kind: "user",
++          value: "user",
++          agent: null,
++          session: null,
++          state: "delivered",
++        },
++      ],
 +      state: "delivered",
-+      policy: "allow",
 +      subject: "已更新 Messages 页的空状态",
 +      text: "把没有选中线程时的说明改成双语，并补了 `aria-live`。没有改布局 schema。",
 +      artifacts: [{ kind: "file", value: "src/packages/app/src/Messages.tsx" }],
 +      createdAt: iso(now - 2 * hour),
 +      expiresAt: iso(now + day),
-+      unread: true,
-+      actions: ["ack"],
++      actions: [],
 +    },
 +    {
 +      id: "m_1734488500_09",
@@ -1794,14 +1555,19 @@ index 0000000..d2b35f6
 +      replyTo: "m_1734488000_08",
 +      kind: "reply",
 +      from: { agent: "user", session: null, verified: true },
-+      to: { kind: "agent", value: "cursor" },
-+      createdBy: "user",
++      to: [
++        {
++          kind: "agent",
++          value: "cursor",
++          agent: "cursor",
++          session: null,
++          state: "read",
++        },
++      ],
 +      state: "read",
-+      policy: "allow",
 +      subject: "已更新 Messages 页的空状态",
 +      text: "收到，预览里我看过了，先保持只读。",
 +      createdAt: iso(now - 110 * minute),
-+      unread: false,
 +      actions: [],
 +    },
 +    {
@@ -1809,17 +1575,21 @@ index 0000000..d2b35f6
 +      threadId: "m_1734470000_03",
 +      kind: "broadcast",
 +      from: { agent: "claude", session: "9f2c4a", verified: true },
-+      to: { kind: "channel", value: "repo-agent-hud" },
-+      toSelector: "channel:repo-agent-hud",
-+      createdBy: "agent",
++      to: [
++        {
++          kind: "channel",
++          value: "repo-agent-hud",
++          agent: null,
++          session: null,
++          state: "read",
++        },
++      ],
 +      state: "read",
-+      policy: "ask",
 +      subject: "今晚 22:00 冻结 main",
 +      text: "冻结前只接受修复，不再合入新功能。消息通道的前端改动请在冻结前自测完。",
 +      artifacts: [],
 +      createdAt: iso(now - 6 * hour),
 +      expiresAt: iso(now + hour),
-+      unread: false,
 +      actions: [],
 +    },
 +    {
@@ -1828,14 +1598,19 @@ index 0000000..d2b35f6
 +      replyTo: "m_1734470000_03",
 +      kind: "reply",
 +      from: { agent: "codex", session: "th_7a1", verified: true },
-+      to: { kind: "channel", value: "repo-agent-hud" },
-+      createdBy: "agent",
++      to: [
++        {
++          kind: "channel",
++          value: "repo-agent-hud",
++          agent: null,
++          session: null,
++          state: "read",
++        },
++      ],
 +      state: "read",
-+      policy: "allow",
 +      subject: "今晚 22:00 冻结 main",
 +      text: "收到。我这边没有待合入的分支。",
 +      createdAt: iso(now - 5 * hour - 40 * minute),
-+      unread: false,
 +      actions: [],
 +    },
 +    {
@@ -1843,17 +1618,21 @@ index 0000000..d2b35f6
 +      threadId: "m_1734460000_05",
 +      kind: "request",
 +      from: { agent: "deepseek", session: "ds_31b", verified: true },
-+      to: { kind: "agent", value: "qwen" },
-+      toSelector: "agent:qwen",
-+      createdBy: "agent",
++      to: [
++        {
++          kind: "agent",
++          value: "qwen",
++          agent: "qwen",
++          session: null,
++          state: "expired",
++        },
++      ],
 +      state: "expired",
-+      policy: "allow",
 +      subject: "是否复用同一个 ingest 连接？",
 +      text: "想确认消息表是否必须和 transcript 共用 `ingestion.sqlite` 的那一个连接。",
 +      createdAt: iso(now - 3 * hour),
 +      expiresAt: iso(now - 2 * hour),
 +      replyBy: iso(now - 2 * hour),
-+      unread: false,
 +      actions: [],
 +    },
 +    {
@@ -1861,38 +1640,37 @@ index 0000000..d2b35f6
 +      threadId: "m_1734380000_01",
 +      kind: "handoff",
 +      from: { agent: "copilot", session: null, verified: false },
-+      to: { kind: "agent", value: "claude" },
-+      toSelector: "agent:claude",
-+      createdBy: "agent",
++      to: [
++        {
++          kind: "agent",
++          value: "claude",
++          agent: "claude",
++          session: null,
++          state: "rejected",
++        },
++      ],
 +      state: "rejected",
-+      policy: "deny",
 +      subject: "把整个 transcript 发给你",
 +      text: "附上完整 transcript，方便你直接继续。",
 +      createdAt: iso(now - day),
-+      unread: false,
 +      actions: [],
 +    },
 +  ];
 +}
 diff --git a/src/packages/app/src/lib/messages.ts b/src/packages/app/src/lib/messages.ts
 new file mode 100644
-index 0000000..4c8141e
+index 0000000..65ca5d7
 --- /dev/null
 +++ b/src/packages/app/src/lib/messages.ts
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,171 @@
 +/* The message ledger as the interface reads it: inbox threads, the actions a
-+ * message offers, and the local projection an action leaves behind. The rules
-+ * live in Core (`core/src/messages`); nothing here decides delivery, policy or
-+ * expiry — it only groups, sorts and formats what Core reports. */
++ * message offers, and the recipient states behind them. The rules live in Core
++ * (`core/src/messages`); nothing here decides delivery, policy or expiry — it
++ * only groups, sorts and formats what Core reports. */
 +import type {
 +  AgentMessage,
-+  AgentMessageAction,
-+  AgentMessageActionName,
-+  AgentMessageParticipant,
 +  AgentMessageRecipient,
 +  AgentMessageState,
-+  AgentMessageThreadSummary,
-+  AgentMessagesSummary,
 +} from "./types";
 +
 +export type MessageFilter = "all" | "unread" | "held";
@@ -1906,8 +1684,10 @@ index 0000000..4c8141e
 +  held: number;
 +  updatedAt: string;
 +  state: AgentMessageState;
-+  from: AgentMessageParticipant;
-+  to: AgentMessageRecipient | null;
++  from: AgentMessage["from"];
++  /** The recipients the thread opened with; a reply's own `to` is the sender
++   * it answers, not whom the thread belongs to. */
++  to: AgentMessageRecipient[] | null;
 +}
 +
 +const timeOf = (message: AgentMessage) => {
@@ -1915,35 +1695,25 @@ index 0000000..4c8141e
 +  return Number.isFinite(value) ? value : 0;
 +};
 +
-+/** Whether this message still asks for the person's attention. Core sends
-+ * `unread`; without it, a delivered or queued message from an Agent is unread,
-+ * and a held one always is. */
-+export function messageUnread(message: AgentMessage) {
-+  if (typeof message.unread === "boolean") return message.unread;
-+  if (message.createdBy === "user" || message.from.agent === "user")
-+    return false;
-+  return (
-+    message.state === "delivered" ||
-+    message.state === "queued" ||
-+    message.state === "held"
-+  );
++/** A recipient row still waiting for the person's approval. The snapshot's
++ * latest messages carry `to: null`, so fall back to the aggregate state. */
++export function messageHeld(message: AgentMessage) {
++  if (message.to?.length)
++    return message.to.some((recipient) => recipient.state === "held");
++  return message.state === "held";
 +}
 +
-+export const messageHeld = (message: AgentMessage) => message.state === "held";
-+
-+/** A read from Core may carry the selector as a string, as the MCP tools do;
-+ * normalize it once at the boundary so the page reads one shape. */
-+export function normalizeMessage(message: AgentMessage): AgentMessage {
-+  const to = message.to as unknown;
-+  if (typeof to === "string")
-+    return {
-+      ...message,
-+      to: parseSelector(to),
-+      toSelector: message.toSelector ?? to,
-+    };
-+  if (!to && message.toSelector)
-+    return { ...message, to: parseSelector(message.toSelector) };
-+  return message;
++/** A delivered or queued recipient row the page has not read. A message the
++ * person wrote is never unread here; `state` remains the fallback for a
++ * snapshot line without recipients. */
++export function messageUnread(message: AgentMessage) {
++  if (message.from.agent === "user") return false;
++  if (message.to?.length)
++    return message.to.some(
++      (recipient) =>
++        recipient.state === "delivered" || recipient.state === "queued",
++    );
++  return message.state === "delivered" || message.state === "queued";
 +}
 +
 +/** The message's own text, cut for a row; the details keep the whole body. */
@@ -1952,30 +1722,8 @@ index 0000000..4c8141e
 +  return line.length > limit ? `${line.slice(0, limit - 1)}…` : line;
 +}
 +
-+/** Who an action addresses, for the recipient label. */
-+export function parseSelector(value: string): AgentMessageRecipient {
-+  const selector = value.trim();
-+  if (!selector || selector === "user") return { kind: "user", value: "user" };
-+  if (selector === "broadcast") return { kind: "broadcast", value: "" };
-+  const [head, ...rest] = selector.split(":");
-+  const tail = rest.join(":");
-+  if (head === "channel" && tail) return { kind: "channel", value: tail };
-+  if (head === "agent" && tail) return { kind: "agent", value: tail };
-+  if (head === "session" && tail) {
-+    const slash = tail.indexOf("/");
-+    return slash >= 0
-+      ? {
-+          kind: "session",
-+          value: tail.slice(slash + 1),
-+          agent: tail.slice(0, slash),
-+          session: tail.slice(slash + 1),
-+        }
-+      : { kind: "session", value: tail };
-+  }
-+  return { kind: "agent", value: selector };
-+}
-+
-+/** The session an artifact names, in either `agent/id` or `session:agent/id` form. */
++/** The session an artifact names. Core's handoff artifacts use
++ * `"<agent>/<sessionId>"`; an older `session:` prefix is tolerated. */
 +export function artifactSession(value: string) {
 +  const selector = value.replace(/^session:/, "");
 +  const slash = selector.indexOf("/");
@@ -1984,31 +1732,10 @@ index 0000000..4c8141e
 +  return { agent: null, id: selector };
 +}
 +
-+/** A message's actions, together with what its state allows. Core may send
-+ * them; a state alone still offers the action a person would take. */
-+export function messageActions(
-+  message: AgentMessage,
-+): AgentMessageActionName[] {
-+  if (message.actions?.length) return message.actions;
-+  if (message.state === "held") return ["approve", "reject", "reply"];
-+  if (message.state === "delivered" || message.state === "queued") {
-+    const actions: AgentMessageActionName[] = ["ack"];
-+    if (message.kind === "request" || message.kind === "handoff")
-+      actions.push("reply");
-+    return actions;
-+  }
-+  if (message.state === "claimed") return ["complete", "reply"];
-+  return message.kind === "note" || message.kind === "broadcast"
-+    ? []
-+    : ["reply"];
-+}
-+
 +/** Inbox threads, newest message last inside each and needing-attention
-+ * threads first. A thread Core summarises without messages keeps its place;
-+ * its detail is then queried when it opens. */
++ * threads first. */
 +export function messageThreads(
 +  messages: readonly AgentMessage[],
-+  summaries?: readonly AgentMessageThreadSummary[] | null,
 +): MessageThread[] {
 +  const groups = new Map<string, AgentMessage[]>();
 +  for (const message of messages) {
@@ -2025,30 +1752,15 @@ index 0000000..4c8141e
 +    const held = group.filter(messageHeld).length;
 +    threads.push({
 +      id,
-+      subject: group.find((message) => message.subject)?.subject ?? first.text,
++      subject:
++        group.find((message) => message.subject)?.subject ?? first.text ?? "",
 +      messages: group,
 +      unread,
 +      held,
 +      updatedAt: last.createdAt,
 +      state: held > 0 ? "held" : last.state,
 +      from: first.from,
-+      // The thread keeps the recipient it opened with; a reply's own `to` is
-+      // the sender it answers, not whom the thread belongs to.
-+      to: first.to ?? last.to ?? null,
-+    });
-+  }
-+  for (const summary of summaries ?? []) {
-+    if (groups.has(summary.id)) continue;
-+    threads.push({
-+      id: summary.id,
-+      subject: summary.subject ?? "",
-+      messages: [],
-+      unread: summary.unread,
-+      held: summary.held,
-+      updatedAt: summary.updatedAt,
-+      state: summary.state,
-+      from: summary.from,
-+      to: summary.to ?? null,
++      to: first.to?.length ? first.to : null,
 +    });
 +  }
 +  return sortThreads(threads);
@@ -2081,7 +1793,7 @@ index 0000000..4c8141e
 +    if (!needle) return true;
 +    const haystack = [
 +      thread.subject,
-+      ...thread.messages.map((message) => message.text),
++      ...thread.messages.map((message) => message.text ?? ""),
 +      ...thread.messages.map((message) => message.from.agent),
 +      ...thread.messages.map((message) => labels(message.from.agent)),
 +      ...thread.messages.map((message) => message.from.session ?? ""),
@@ -2092,204 +1804,55 @@ index 0000000..4c8141e
 +  });
 +}
 +
-+/** The Agent an unread message counts for, for the Bots' badges; a message
-+ * addressed to the person counts for no Bot. */
-+export function recipientAgent(message: AgentMessage): string | null {
-+  const to = message.to;
-+  if (!to) return null;
-+  if (to.kind === "agent") return to.agent ?? to.value;
-+  if (to.kind === "session") return to.agent ?? null;
-+  return null;
-+}
-+
-+/** The snapshot-sized projection of a ledger: what the HUD needs at rest. */
-+export function messageSummary(
-+  messages: readonly AgentMessage[],
-+  revision = 0,
-+  paused = false,
-+): AgentMessagesSummary {
-+  const byAgent: Record<string, number> = {};
++/** What the page's filter chips count: the loaded ledger's unmet rows. The
++ * HUD's tab badge uses the snapshot's counts, which Core bounds independently
++ * of the page size. */
++export function messageCounts(messages: readonly AgentMessage[]) {
 +  let unread = 0;
 +  let held = 0;
 +  for (const message of messages) {
 +    if (messageHeld(message)) held += 1;
-+    if (!messageUnread(message)) continue;
-+    unread += 1;
-+    const agent = recipientAgent(message);
-+    if (agent) byAgent[agent] = (byAgent[agent] ?? 0) + 1;
++    if (messageUnread(message)) unread += 1;
 +  }
-+  const latest = [...messages]
-+    .sort((a, b) => timeOf(b) - timeOf(a) || b.id.localeCompare(a.id))
-+    .slice(0, 5)
-+    .map((message) => ({
-+      ...message,
-+      text: messagePreview(message.text, 200),
-+    }));
-+  return { revision, unread, held, byAgent, latest, paused };
++  return { unread, held };
 +}
 +
-+let localSequence = 0;
-+
-+function localId(now: Date) {
-+  localSequence += 1;
-+  return `local_${now.getTime()}_${localSequence}`;
-+}
-+
-+/** What an action leaves in the ledger while Core catches up: the preview's
-+ * own message list, and the state the row shows at once. Core remains the
-+ * authority; a rejected call rolls this back by replacing the list. */
-+export function applyLocalAction(
-+  messages: readonly AgentMessage[],
-+  action: AgentMessageAction,
-+  now = new Date(),
-+): AgentMessage[] {
-+  const at = now.toISOString();
-+  const update = (
-+    id: string | null | undefined,
-+    change: (message: AgentMessage) => AgentMessage,
-+  ) =>
-+    id
-+      ? messages.map((message) =>
-+          message.id === id ? change(message) : message,
-+        )
-+      : [...messages];
-+  switch (action.action) {
-+    case "approve":
-+      return update(action.id, (message) => ({
-+        ...message,
-+        state: "delivered",
-+        policy: action.always ? "allow" : (message.policy ?? "ask"),
-+        unread: true,
-+        actions: ["ack", "reply"],
-+      }));
-+    case "reject":
-+      return update(action.id, (message) => ({
-+        ...message,
-+        state: "rejected",
-+        policy: "deny",
-+        unread: false,
-+        actions: [],
-+      }));
-+    case "ack":
-+      return update(action.id, (message) => ({
-+        ...message,
-+        state: action.state === "done" ? "completed" : "read",
-+        unread: false,
-+        actions: [],
-+      }));
-+    case "claim":
-+      return update(action.id, (message) => ({
-+        ...message,
-+        state: "claimed",
-+        claimedBy: "user",
-+        actions: ["complete", "reply"],
-+      }));
-+    case "complete":
-+      return update(action.id, (message) => ({
-+        ...message,
-+        state: "completed",
-+        unread: false,
-+        actions: [],
-+      }));
-+    case "reply": {
-+      const target = messages.find((message) => message.id === action.replyTo);
-+      if (!target) return [...messages];
-+      const id = localId(now);
-+      const reply: AgentMessage = {
-+        id,
-+        threadId: target.threadId,
-+        replyTo: target.id,
-+        kind: "reply",
-+        from: { agent: "user", session: null, verified: true },
-+        to: {
-+          kind: target.from.session ? "session" : "agent",
-+          value: target.from.session ?? target.from.agent,
-+          agent: target.from.agent,
-+          session: target.from.session ?? null,
-+        },
-+        createdBy: "user",
-+        state: "delivered",
-+        policy: "allow",
-+        subject: action.subject ?? target.subject ?? null,
-+        text: action.text,
-+        createdAt: at,
-+        unread: false,
-+        actions: ["ack"],
-+      };
-+      return [
-+        ...messages.map<AgentMessage>((message) =>
-+          message.id === target.id
-+            ? { ...message, state: "replied", unread: false }
-+            : message,
-+        ),
-+        reply,
-+      ];
-+    }
-+    case "send": {
-+      const id = localId(now);
-+      const to = parseSelector(action.to);
-+      const sent: AgentMessage = {
-+        id,
-+        threadId: id,
-+        kind: action.kind,
-+        from: { agent: "user", session: null, verified: true },
-+        to,
-+        toSelector: action.to,
-+        createdBy: "user",
-+        state: "delivered",
-+        policy: "allow",
-+        subject: action.subject ?? null,
-+        text: action.text,
-+        createdAt: at,
-+        unread: false,
-+        actions: ["ack"],
-+      };
-+      return [...messages, sent];
-+    }
-+    case "pause":
-+    case "resume":
-+    case "revoke_permission":
-+      return [...messages];
-+  }
-+}
-+
-+/** A thread's messages with its freshly loaded detail merged in. */
++/** A thread's messages with its freshly loaded detail merged in. Detail pages
++ * arrive newest-first; existing rows are kept so an older page can be added
++ * without dropping the newer ones already on screen. */
 +export function mergeThreadMessages(
 +  messages: readonly AgentMessage[],
 +  threadId: string,
 +  detail: readonly AgentMessage[],
 +): AgentMessage[] {
-+  const others = messages.filter((message) => message.threadId !== threadId);
-+  return [...others, ...detail];
++  const merged = new Map<string, AgentMessage>();
++  for (const message of messages)
++    if (message.threadId === threadId) merged.set(message.id, message);
++  for (const message of detail) merged.set(message.id, message);
++  return [
++    ...messages.filter((message) => message.threadId !== threadId),
++    ...merged.values(),
++  ];
 +}
 diff --git a/src/packages/app/src/lib/use-messages.ts b/src/packages/app/src/lib/use-messages.ts
 new file mode 100644
-index 0000000..3d51c3c
+index 0000000..df1c21e
 --- /dev/null
 +++ b/src/packages/app/src/lib/use-messages.ts
-@@ -0,0 +1,308 @@
+@@ -0,0 +1,359 @@
 +/* The one place the Messages page reads the message ledger. Core's snapshot
-+ * carries the counts and the newest messages; the rest arrives from the
-+ * `messages` method, the same local channel every other page uses. A preview
-+ * build (no Tauri, no engine) falls back to the typed fixture; a running app
-+ * without the channel yet shows what the snapshot has and says so. */
++ * carries the counts; the page and each thread arrive from the local
++ * `messages` method, the same channel every other page uses. A preview build
++ * (no Tauri, no engine) falls back to the typed fixture; a running app without
++ * the method shows what the snapshot has and says so. */
 +import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 +import { isTauri } from "@tauri-apps/api/core";
-+import type {
-+  AgentMessage,
-+  AgentMessageAction,
-+  AgentMessageThreadSummary,
-+  AgentMessagesResponse,
-+  NativeMethod,
-+  Snapshot,
-+} from "./types";
++import type { AgentMessage, NativeMethod, Snapshot } from "./types";
 +import {
-+  applyLocalAction,
 +  filterThreads,
 +  mergeThreadMessages,
-+  messageSummary,
++  messageCounts,
 +  messageThreads,
-+  normalizeMessage,
 +  type MessageFilter,
 +  type MessageThread,
 +} from "./messages";
@@ -2300,6 +1863,21 @@ index 0000000..3d51c3c
 +  params?: Record<string, unknown>,
 +) => Promise<unknown>;
 +
++/** The local `messages` page. Core promises these two fields and clamps the
++ * page to 50 rows. */
++interface MessagePage {
++  items: AgentMessage[];
++  nextCursor: string | null;
++}
++
++/** The local `message_action` payloads. The Agent-side actions (send, reply,
++ * ack, claim) are deliberately absent: the person's UI must not impersonate a
++ * caller. */
++type MessageAction =
++  | { action: "approve"; messageId: string; always?: boolean }
++  | { action: "reject"; messageId: string }
++  | { action: "pause" | "resume" };
++
 +export type MessagesMode = "live" | "preview" | "degraded" | "unavailable";
 +
 +export interface MessagesState {
@@ -2309,6 +1887,7 @@ index 0000000..3d51c3c
 +  error: string | null;
 +  loading: boolean;
 +  refreshing: boolean;
++  loadingMore: boolean;
 +  threads: MessageThread[];
 +  unread: number;
 +  held: number;
@@ -2317,42 +1896,37 @@ index 0000000..3d51c3c
 +  select: (id: string) => void;
 +  visibleThreads: MessageThread[];
 +  selected: MessageThread | null;
-+  reply: (replyTo: string, text: string, subject?: string) => Promise<boolean>;
-+  send: (draft: {
-+    to: string;
-+    kind: AgentMessage["kind"];
-+    text: string;
-+    subject?: string;
-+  }) => Promise<boolean>;
-+  approve: (id: string, always?: boolean) => Promise<boolean>;
-+  reject: (id: string) => Promise<boolean>;
-+  ack: (id: string, state?: "read" | "done") => Promise<boolean>;
-+  claim: (id: string) => Promise<boolean>;
-+  complete: (id: string, text?: string) => Promise<boolean>;
++  /** Only the local methods Core promises: approve, reject, pause, resume. */
++  approve: (messageId: string, always?: boolean) => Promise<boolean>;
++  reject: (messageId: string) => Promise<boolean>;
 +  setPaused: (paused: boolean) => Promise<boolean>;
 +  acting: string | null;
 +  actionError: string | null;
 +  clearActionError: () => void;
 +  refresh: () => void;
++  loadMore: () => void;
++  hasMore: boolean;
 +  /** True while a selected thread's detail is still being read. */
 +  detailLoading: boolean;
++  detailError: string | null;
++  loadMoreThread: () => void;
++  detailHasMore: boolean;
 +}
 +
 +const messageOf = (failure: unknown) =>
 +  failure instanceof Error ? failure.message : String(failure);
 +
-+function responseOf(value: unknown): AgentMessagesResponse {
-+  const result = value as AgentMessagesResponse;
++function pageOf(value: unknown): MessagePage {
++  const result = value as MessagePage;
 +  if (
 +    !result ||
-+    result.kind !== "messages" ||
 +    !Array.isArray(result.items) ||
 +    (result.nextCursor !== null &&
 +      result.nextCursor !== undefined &&
 +      typeof result.nextCursor !== "string")
 +  )
 +    throw new Error("The runtime returned an unsupported messages response.");
-+  return { ...result, items: result.items.map(normalizeMessage) };
++  return { items: result.items, nextCursor: result.nextCursor ?? null };
 +}
 +
 +export function useMessages({
@@ -2374,14 +1948,13 @@ index 0000000..3d51c3c
 +  snapshotRef.current = snapshot;
 +  const revision = snapshot.agentMessages?.revision ?? 0;
 +  const [items, setItems] = useState<AgentMessage[]>([]);
-+  const [summaries, setSummaries] = useState<
-+    AgentMessageThreadSummary[] | null
-+  >(null);
++  const [nextCursor, setNextCursor] = useState<string | null>(null);
 +  const [mode, setMode] = useState<MessagesMode>("live");
 +  const [notice, setNotice] = useState<string | null>(null);
 +  const [error, setError] = useState<string | null>(null);
 +  const [loading, setLoading] = useState(active);
 +  const [refreshing, setRefreshing] = useState(false);
++  const [loadingMore, setLoadingMore] = useState(false);
 +  const [paused, setPausedState] = useState(
 +    snapshot.agentMessages?.paused ?? false,
 +  );
@@ -2390,18 +1963,19 @@ index 0000000..3d51c3c
 +  const [acting, setActing] = useState<string | null>(null);
 +  const [actionError, setActionError] = useState<string | null>(null);
 +  const [detailLoading, setDetailLoading] = useState(false);
++  const [detailError, setDetailError] = useState<string | null>(null);
++  const [detailCursor, setDetailCursor] = useState<string | null>(null);
++  const [detailLoadingMore, setDetailLoadingMore] = useState(false);
 +  const loaded = useRef(false);
 +  const detailTried = useRef(new Set<string>());
 +  const sequence = useRef(0);
 +
 +  const fallbackTo = useCallback((failure: unknown) => {
 +    const preview = !isTauri();
-+    const latest = (snapshotRef.current.agentMessages?.latest ?? []).map(
-+      normalizeMessage,
-+    );
++    const latest = snapshotRef.current.agentMessages?.latest ?? [];
 +    if (preview) {
 +      setItems(messageFixture());
-+      setSummaries(null);
++      setNextCursor(null);
 +      setMode("preview");
 +      setNotice("preview");
 +      setError(null);
@@ -2409,14 +1983,14 @@ index 0000000..3d51c3c
 +    }
 +    if (latest.length) {
 +      setItems(latest);
-+      setSummaries(null);
++      setNextCursor(null);
 +      setMode("degraded");
 +      setNotice("degraded");
 +      setError(messageOf(failure));
 +      return;
 +    }
 +    setItems([]);
-+    setSummaries(null);
++    setNextCursor(null);
 +    setMode("unavailable");
 +    setNotice("unavailable");
 +    setError(messageOf(failure));
@@ -2430,17 +2004,13 @@ index 0000000..3d51c3c
 +    else setLoading(true);
 +    setError(null);
 +    void actionRef
-+      .current("messages", {
-+        limit: 50,
-+        ...(filter === "unread" ? { unreadOnly: true } : {}),
-+      })
-+      .then(responseOf)
++      .current("messages", { limit: 50 })
++      .then(pageOf)
 +      .then((result) => {
 +        if (sequence.current !== id) return;
 +        loaded.current = true;
 +        setItems(result.items);
-+        setSummaries(result.threads ?? null);
-+        setPausedState(Boolean(result.paused));
++        setNextCursor(result.nextCursor);
 +        setMode("live");
 +        setNotice(null);
 +        setError(null);
@@ -2458,39 +2028,45 @@ index 0000000..3d51c3c
 +      sequence.current += 1;
 +    };
 +    // `fallbackTo` reads the snapshot's newest messages, which the revision covers.
-+  }, [active, revision, filter, refreshKey, fallbackTo]);
++  }, [active, revision, refreshKey, fallbackTo]);
 +
-+  // A thread Core summarised without its messages still opens: its detail is
-+  // one more read, and a failure leaves the row and says nothing.
++  useEffect(() => {
++    setPausedState(snapshot.agentMessages?.paused ?? false);
++  }, [snapshot.agentMessages?.paused]);
++
++  // A thread opens with its own read: the inbox page may be one page of many,
++  // and a thread's older messages need not sit on it.
 +  useEffect(() => {
 +    if (!active || mode !== "live" || !selectedId) return;
-+    if (items.some((message) => message.threadId === selectedId)) return;
-+    if (detailTried.current.has(selectedId)) return;
-+    detailTried.current.add(selectedId);
++    const key = `${selectedId}:${revision}:${refreshKey}`;
++    if (detailTried.current.has(key)) return;
++    detailTried.current.add(key);
 +    let disposed = false;
 +    setDetailLoading(true);
++    setDetailError(null);
++    setDetailCursor(null);
 +    void actionRef
 +      .current("messages", { threadId: selectedId, limit: 50 })
-+      .then(responseOf)
++      .then(pageOf)
 +      .then((result) => {
-+        if (disposed || !result.items.length) return;
++        if (disposed) return;
 +        setItems((previous) =>
 +          mergeThreadMessages(previous, selectedId, result.items),
 +        );
++        setDetailCursor(result.nextCursor);
 +      })
-+      .catch(() => {})
++      .catch((failure: unknown) => {
++        if (!disposed) setDetailError(messageOf(failure));
++      })
 +      .finally(() => {
 +        if (!disposed) setDetailLoading(false);
 +      });
 +    return () => {
 +      disposed = true;
 +    };
-+  }, [active, mode, selectedId, items]);
++  }, [active, mode, selectedId, revision, refreshKey]);
 +
-+  const threads = useMemo(
-+    () => messageThreads(items, summaries),
-+    [items, summaries],
-+  );
++  const threads = useMemo(() => messageThreads(items), [items]);
 +  const visibleThreads = useMemo(
 +    () => filterThreads(threads, filter, search),
 +    [threads, filter, search],
@@ -2499,10 +2075,7 @@ index 0000000..3d51c3c
 +    () => threads.find((thread) => thread.id === selectedId) ?? null,
 +    [threads, selectedId],
 +  );
-+  const counts = useMemo(
-+    () => messageSummary(items, revision, paused),
-+    [items, revision, paused],
-+  );
++  const counts = useMemo(() => messageCounts(items), [items]);
 +
 +  useEffect(() => {
 +    if (selectedId && threads.some((thread) => thread.id === selectedId))
@@ -2514,25 +2087,28 @@ index 0000000..3d51c3c
 +  const select = useCallback((id: string) => setSelectedId(id), []);
 +
 +  const run = useCallback(
-+    async (payload: AgentMessageAction, key: string) => {
++    async (payload: MessageAction, key: string) => {
++      if (mode !== "live") {
++        setActionError(
++          mode === "preview"
++            ? "Preview: approval and pause need the local engine."
++            : "The local message actions are not available in this build.",
++        );
++        return false;
++      }
 +      setActing(key);
 +      setActionError(null);
-+      const local = () =>
-+        setItems((previous) => applyLocalAction(previous, payload));
-+      if (payload.action === "pause" || payload.action === "resume")
-+        setPausedState(payload.action === "pause");
-+      if (mode === "preview") {
-+        local();
-+        setActing(null);
-+        return true;
-+      }
 +      try {
 +        await actionRef.current(
 +          "message_action",
 +          payload as unknown as Record<string, unknown>,
 +        );
-+        local();
++        if (payload.action === "pause" || payload.action === "resume")
++          setPausedState(payload.action === "pause");
 +        setRefreshKey((value) => value + 1);
++        // The counts are the snapshot's; a successful action bumps Core's
++        // revision, and this refresh asks for it without inventing a state.
++        void actionRef.current("refresh").catch(() => {});
 +        return true;
 +      } catch (failure) {
 +        setActionError(messageOf(failure));
@@ -2544,12 +2120,56 @@ index 0000000..3d51c3c
 +    [mode],
 +  );
 +
++  const loadMore = useCallback(() => {
++    if (!nextCursor || loadingMore) return;
++    const id = sequence.current;
++    setLoadingMore(true);
++    void actionRef
++      .current("messages", { limit: 50, cursor: nextCursor })
++      .then(pageOf)
++      .then((result) => {
++        if (sequence.current !== id) return;
++        setItems((previous) => {
++          const seen = new Set(previous.map((message) => message.id));
++          return [
++            ...previous,
++            ...result.items.filter((message) => !seen.has(message.id)),
++          ];
++        });
++        setNextCursor(result.nextCursor);
++      })
++      .catch((failure: unknown) => {
++        if (sequence.current === id) setError(messageOf(failure));
++      })
++      .finally(() => setLoadingMore(false));
++  }, [nextCursor, loadingMore]);
++
++  const loadMoreThread = useCallback(() => {
++    if (!selectedId || !detailCursor || detailLoadingMore) return;
++    const id = selectedId;
++    setDetailLoadingMore(true);
++    void actionRef
++      .current("messages", {
++        threadId: id,
++        limit: 50,
++        cursor: detailCursor,
++      })
++      .then(pageOf)
++      .then((result) => {
++        setItems((previous) => mergeThreadMessages(previous, id, result.items));
++        setDetailCursor(result.nextCursor);
++      })
++      .catch((failure: unknown) => setDetailError(messageOf(failure)))
++      .finally(() => setDetailLoadingMore(false));
++  }, [selectedId, detailCursor, detailLoadingMore]);
++
 +  return {
 +    mode,
 +    notice,
 +    error,
 +    loading,
 +    refreshing,
++    loadingMore,
 +    threads,
 +    unread: counts.unread,
 +    held: counts.held,
@@ -2558,29 +2178,32 @@ index 0000000..3d51c3c
 +    select,
 +    visibleThreads,
 +    selected,
-+    reply: (replyTo, text, subject) =>
-+      run({ action: "reply", replyTo, text, subject }, "reply"),
-+    send: ({ to, kind, text, subject }) =>
-+      run({ action: "send", to, kind, text, subject }, "send"),
-+    approve: (id, always) => run({ action: "approve", id, always }, "approve"),
-+    reject: (id) => run({ action: "reject", id }, "reject"),
-+    ack: (id, state = "read") => run({ action: "ack", id, state }, "ack"),
-+    claim: (id) => run({ action: "claim", id }, "claim"),
-+    complete: (id, text) => run({ action: "complete", id, text }, "complete"),
++    approve: (messageId, always) =>
++      run(
++        { action: "approve", messageId, ...(always ? { always: true } : {}) },
++        `approve:${messageId}`,
++      ),
++    reject: (messageId) =>
++      run({ action: "reject", messageId }, `reject:${messageId}`),
 +    setPaused: (next) =>
 +      run({ action: next ? "pause" : "resume" }, next ? "pause" : "resume"),
 +    acting,
 +    actionError,
 +    clearActionError: () => setActionError(null),
 +    refresh: () => setRefreshKey((value) => value + 1),
++    loadMore,
++    hasMore: Boolean(nextCursor),
 +    detailLoading,
++    detailError,
++    loadMoreThread,
++    detailHasMore: Boolean(detailCursor) || detailLoadingMore,
 +  };
 +}
 diff --git a/src/packages/app/src/styles.css b/src/packages/app/src/styles.css
-index 908a91e..4b29e44 100644
+index 908a91e..6b95979 100644
 --- a/src/packages/app/src/styles.css
 +++ b/src/packages/app/src/styles.css
-@@ -9,3 +9,560 @@
+@@ -9,3 +9,571 @@
  .hud-windows-scroll::-webkit-scrollbar {
    display: none;
  }
@@ -2816,9 +2439,20 @@ index 908a91e..4b29e44 100644
 +  display: flex;
 +  flex-direction: column;
 +  gap: 8px;
-+  flex: 0 0 auto;
++  flex: 0 1 auto;
++  max-height: 38%;
++  overflow-y: auto;
 +  padding: 9px 12px;
 +  border-top: 1px solid var(--border);
++}
++.messages-backend-gap {
++  margin: 0;
++  overflow: hidden;
++  font-size: 10px;
++  line-height: 1.4;
++  color: var(--muted-foreground);
++  text-overflow: ellipsis;
++  white-space: nowrap;
 +}
 +.messages-mode {
 +  display: flex;
@@ -3143,25 +2777,21 @@ index 908a91e..4b29e44 100644
 +}
 diff --git a/src/packages/app/test/messages.test.ts b/src/packages/app/test/messages.test.ts
 new file mode 100644
-index 0000000..a30f66e
+index 0000000..1cc723e
 --- /dev/null
 +++ b/src/packages/app/test/messages.test.ts
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,124 @@
 +import { test } from "node:test";
 +import assert from "node:assert/strict";
 +import {
-+  applyLocalAction,
 +  artifactSession,
 +  filterThreads,
 +  mergeThreadMessages,
-+  messageActions,
++  messageCounts,
++  messageHeld,
 +  messagePreview,
-+  messageSummary,
 +  messageThreads,
 +  messageUnread,
-+  normalizeMessage,
-+  parseSelector,
-+  recipientAgent,
 +} from "../src/lib/messages.ts";
 +import { messageFixture } from "../src/lib/messages-fixture.ts";
 +import type { AgentMessage } from "../src/lib/types.ts";
@@ -3176,38 +2806,12 @@ index 0000000..a30f66e
 +  const note = threads.find((thread) => thread.id === "m_1734488000_08");
 +  assert.equal(note?.messages.length, 2, "the note and the user's reply");
 +  assert.equal(note?.unread, 1, "the user's own reply is not unread");
-+  assert.deepEqual(
-+    note?.to,
-+    { kind: "user", value: "user" },
-+    "a reply's own recipient does not replace the thread's",
-+  );
++  assert.equal(note?.to?.[0]?.kind, "user");
 +  assert.deepEqual(
 +    note?.messages.map((message) => message.from.agent),
 +    ["cursor", "user"],
 +    "oldest first, as a conversation reads",
 +  );
-+});
-+
-+test("a thread Core summarises without its messages keeps its place", () => {
-+  const threads = messageThreads(
-+    [],
-+    [
-+      {
-+        id: "m_1",
-+        subject: "Summary only",
-+        unread: 2,
-+        held: 0,
-+        count: 2,
-+        updatedAt: "2026-12-18T10:00:00Z",
-+        state: "delivered",
-+        from: { agent: "claude", session: "s1" },
-+        to: { kind: "user", value: "user" },
-+      },
-+    ],
-+  );
-+  assert.equal(threads.length, 1);
-+  assert.equal(threads[0].messages.length, 0);
-+  assert.equal(threads[0].unread, 2);
 +});
 +
 +test("the filter keeps held and unread threads, and searches the body and labels", () => {
@@ -3225,26 +2829,7 @@ index 0000000..a30f66e
 +  assert.deepEqual(filterThreads(threads, "all", "没有这条", labels), []);
 +});
 +
-+test("selectors and artifacts read as recipients and sessions", () => {
-+  assert.deepEqual(parseSelector("user"), { kind: "user", value: "user" });
-+  assert.deepEqual(parseSelector("broadcast"), {
-+    kind: "broadcast",
-+    value: "",
-+  });
-+  assert.deepEqual(parseSelector("channel:repo-agent-hud"), {
-+    kind: "channel",
-+    value: "repo-agent-hud",
-+  });
-+  assert.deepEqual(parseSelector("agent:codex"), {
-+    kind: "agent",
-+    value: "codex",
-+  });
-+  assert.deepEqual(parseSelector("session:claude/9f2c4a"), {
-+    kind: "session",
-+    value: "9f2c4a",
-+    agent: "claude",
-+    session: "9f2c4a",
-+  });
++test("artifacts read as sessions", () => {
 +  assert.deepEqual(artifactSession("claude/9f2c4a"), {
 +    agent: "claude",
 +    id: "9f2c4a",
@@ -3255,146 +2840,70 @@ index 0000000..a30f66e
 +  });
 +});
 +
-+test("a string selector from the wire reads as a recipient", () => {
-+  const message = messageFixture(now)[0];
-+  const normalized = normalizeMessage({
-+    ...message,
-+    to: "channel:repo-agent-hud" as unknown as AgentMessage["to"],
-+    toSelector: null,
-+  });
-+  assert.deepEqual(normalized.to, {
-+    kind: "channel",
-+    value: "repo-agent-hud",
-+  });
-+  assert.equal(normalized.toSelector, "channel:repo-agent-hud");
-+  const selectorOnly = normalizeMessage({
-+    ...message,
-+    to: null,
-+    toSelector: "agent:qwen",
-+  });
-+  assert.deepEqual(selectorOnly.to, { kind: "agent", value: "qwen" });
-+});
-+
-+test("an unread message counts for the agent it is addressed to, never for the person", () => {
-+  const messages = messageFixture(now);
-+  const summary = messageSummary(messages, 7);
-+  assert.equal(summary.revision, 7);
-+  assert.equal(summary.held, 1);
-+  assert.deepEqual(summary.byAgent, { codex: 1, claude: 1 });
-+  assert.equal(summary.unread, 3, "held, request and note");
-+  assert.ok(summary.latest.length <= 5, "the snapshot stays bounded");
-+  assert.equal(recipientAgent(messages[2]), null, "a note to the person");
-+
-+  const own: AgentMessage = {
-+    ...messages[2],
-+    from: { agent: "user", session: null },
-+    createdBy: "user",
-+    unread: undefined,
-+    state: "delivered",
-+  };
-+  assert.equal(messageUnread(own), false, "the person's own message is read");
-+});
-+
-+test("approving delivers a held message; rejecting and acking are terminal", () => {
++test("recipient rows decide unread and held, and a person's own message is read", () => {
 +  const messages = messageFixture(now);
 +  const held = messages[0];
-+  const approved = applyLocalAction(messages, {
-+    action: "approve",
-+    id: held.id,
-+    always: true,
-+  }).find((message) => message.id === held.id)!;
-+  assert.equal(approved.state, "delivered");
-+  assert.equal(approved.policy, "allow", "always allow writes the pair policy");
-+
-+  const rejected = applyLocalAction(messages, {
-+    action: "reject",
-+    id: held.id,
-+  }).find((message) => message.id === held.id)!;
-+  assert.equal(rejected.state, "rejected");
-+  assert.equal(rejected.unread, false);
-+  assert.equal(rejected.policy, "deny");
-+
-+  const read = applyLocalAction(messages, {
-+    action: "ack",
-+    id: messages[1].id,
-+  }).find((message) => message.id === messages[1].id)!;
-+  assert.equal(read.state, "read");
-+  assert.equal(read.unread, false);
-+});
-+
-+test("a reply joins its thread and marks the message answered", () => {
-+  const messages = messageFixture(now);
 +  const request = messages[1];
-+  const next = applyLocalAction(
-+    messages,
-+    { action: "reply", replyTo: request.id, text: "是的，threadId 恒定。" },
-+    new Date(now),
-+  );
-+  const reply = next.at(-1)!;
-+  assert.equal(reply.kind, "reply");
-+  assert.equal(reply.threadId, request.threadId, "it stays in the same thread");
-+  assert.equal(reply.replyTo, request.id);
-+  assert.equal(reply.from.agent, "user");
++  const note = messages[2];
++  const reply = messages[3];
++  assert.equal(messageHeld(held), true);
++  assert.equal(messageUnread(held), false, "held is not a delivered row");
++  assert.equal(messageUnread(request), true, "the request is delivered");
 +  assert.equal(
-+    next.find((message) => message.id === request.id)?.state,
-+    "replied",
++    messageUnread(note),
++    true,
++    "the note is delivered to the person",
 +  );
-+  const thread = messageThreads(next).find(
-+    (item) => item.id === request.threadId,
-+  )!;
-+  assert.deepEqual(
-+    thread.messages.map((message) => message.from.agent),
-+    ["codex", "user"],
-+  );
-+});
++  assert.equal(messageUnread(reply), false, "the person wrote it");
 +
-+test("a new message opens a thread with the selector it was sent to", () => {
-+  const next = applyLocalAction(
-+    messageFixture(now),
-+    {
-+      action: "send",
-+      to: "channel:repo-agent-hud",
-+      kind: "note",
-+      text: "今晚我不合入任何分支。",
-+      subject: "冻结前状态",
-+    },
-+    new Date(now),
-+  );
-+  const sent = next.at(-1)!;
-+  assert.equal(sent.to?.kind, "channel");
-+  assert.equal(sent.to?.value, "repo-agent-hud");
-+  assert.equal(sent.threadId, sent.id, "a new thread");
-+  assert.equal(sent.createdBy, "user");
-+  const thread = messageThreads(next).find((item) => item.id === sent.id)!;
-+  assert.equal(thread.subject, "冻结前状态");
-+});
++  const own: AgentMessage = {
++    ...note,
++    from: { agent: "user", session: null, verified: true },
++    to: [
++      {
++        kind: "agent",
++        value: "cursor",
++        agent: "cursor",
++        session: null,
++        state: "delivered",
++      },
++    ],
++  };
++  assert.equal(messageUnread(own), false, "the person's own message is read");
 +
-+test("a loaded thread's detail replaces only that thread's rows", () => {
-+  const messages = messageFixture(now);
-+  const first = messages[0];
-+  const merged = mergeThreadMessages(
-+    messages.filter((message) => message.threadId !== first.threadId),
-+    first.threadId,
-+    [first],
-+  );
-+  assert.equal(merged.length, messages.length);
++  const snapshotLine: AgentMessage = {
++    ...messages[1],
++    to: null,
++    state: "delivered",
++  };
 +  assert.equal(
-+    messageThreads(merged).find((thread) => thread.id === first.threadId)
-+      ?.messages.length,
-+    1,
++    messageUnread(snapshotLine),
++    true,
++    "a snapshot line without recipients falls back to its aggregate state",
 +  );
 +});
 +
-+test("a message offers the action its state and kind allow", () => {
++test("counts and previews stay a projection of the rows Core returns", () => {
 +  const messages = messageFixture(now);
-+  assert.deepEqual(messageActions(messages[0]), ["approve", "reject", "reply"]);
-+  assert.ok(messageActions(messages[1]).includes("ack"));
-+  assert.deepEqual(
-+    messageActions({ ...messages[1], actions: undefined, state: "expired" }),
-+    ["reply"],
-+  );
++  assert.deepEqual(messageCounts(messages), { unread: 2, held: 1 });
 +  assert.equal(messagePreview("a".repeat(200), 20).length, 20);
 +  assert.equal(messagePreview(" a\n b ", 20), "a b");
++  assert.equal(messagePreview(null), "");
++});
++
++test("a loaded thread's detail merges by id without dropping either page", () => {
++  const messages = messageFixture(now);
++  const first = messages[0];
++  const newer = { ...first, id: "m_newer", createdAt: "2026-12-18T12:01:00Z" };
++  const merged = mergeThreadMessages(messages, first.threadId, [newer, first]);
++  const thread = messageThreads(merged).find(
++    (item) => item.id === first.threadId,
++  )!;
++  assert.deepEqual(
++    thread.messages.map((message) => message.id),
++    [first.id, newer.id],
++  );
++  assert.equal(merged.length, messages.length + 1);
 +});
 diff --git a/src/packages/hud/src/HUDScene.tsx b/src/packages/hud/src/HUDScene.tsx
 index 502c633..8cf42a9 100644
@@ -3443,34 +2952,39 @@ index 23566ca..7ebd6a8 100644
              <div
                data-hud-section="inline-alert"
 diff --git a/src/packages/hud/src/PanelContext.tsx b/src/packages/hud/src/PanelContext.tsx
-index 22a2bd3..efdd1f7 100644
+index 22a2bd3..3678eac 100644
 --- a/src/packages/hud/src/PanelContext.tsx
 +++ b/src/packages/hud/src/PanelContext.tsx
-@@ -7,6 +7,7 @@ import {
-   type ReactNode,
- } from "react";
- import type {
-+  AgentMessageAction,
-   Session,
-   SourcePreferences,
-   SessionsQuery,
-@@ -31,6 +32,10 @@ export interface PanelServices {
+@@ -20,6 +20,12 @@ import {
+   shownAnswer,
+   type PanelAnswer,
+ } from "./panel-answers";
++/** The HUD card only takes the two local actions Core exposes for a held
++ * message; the page owns the rest. */
++type HeldMessageAction =
++  | { action: "approve"; messageId: string; always?: boolean }
++  | { action: "reject"; messageId: string };
++
+ export interface PanelServices {
+   query(
+     method: "statistics" | "sessions",
+@@ -31,6 +37,10 @@ export interface PanelServices {
    openSession?(session: Session): void | Promise<boolean | void>;
    /** Settings, on the page with this id, such as "agent-plugins". */
    openSettingsPage?(page: string): void;
 +  /** The Messages page, where held messages are approved and threads read. */
 +  openMessages?(): void;
-+  /** Approve, reject or pause the message channel from a HUD card. */
-+  messageAction?(action: AgentMessageAction): Promise<unknown>;
++  /** Approve or reject a held message from a HUD card. */
++  messageAction?(action: HeldMessageAction): Promise<unknown>;
    sources?: Record<string, SourcePreferences>;
    draft?: {
      unsaved: boolean;
 diff --git a/src/packages/hud/src/messages/HeldMessagesCard.tsx b/src/packages/hud/src/messages/HeldMessagesCard.tsx
 new file mode 100644
-index 0000000..439fe74
+index 0000000..e4448d0
 --- /dev/null
 +++ b/src/packages/hud/src/messages/HeldMessagesCard.tsx
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,200 @@
 +import { useState } from "react";
 +import { Check, MessageSquare, ShieldAlert, X } from "lucide-react";
 +import type { AgentMessage, Snapshot } from "@agent-hud/protocol";
@@ -3512,7 +3026,7 @@ index 0000000..439fe74
 +    setBusy(`${message.id}:${action}`);
 +    setError(null);
 +    try {
-+      await services.messageAction({ action, id: message.id });
++      await services.messageAction({ action, messageId: message.id });
 +    } catch (failure) {
 +      setError(failure instanceof Error ? failure.message : String(failure));
 +    } finally {
@@ -3561,14 +3075,15 @@ index 0000000..439fe74
 +      </div>
 +      {shown.map((message) => {
 +        const from = agentVendorName(message.from.agent);
-+        const to = message.to
-+          ? message.to.kind === "channel"
-+            ? `#${message.to.value}`
-+            : message.to.kind === "user"
++        const target = message.to?.[0];
++        const to = target
++          ? target.kind === "channel"
++            ? `#${target.value}`
++            : target.kind === "user"
 +              ? t("you", "你")
-+              : message.to.kind === "broadcast"
++              : target.kind === "broadcast"
 +                ? t("all agents", "全部智能体")
-+                : agentVendorName(message.to.agent ?? message.to.value)
++                : agentVendorName(target.agent ?? target.value)
 +          : t("an agent", "某个智能体");
 +        const working = busy?.startsWith(message.id) ?? false;
 +        return (
@@ -3597,7 +3112,7 @@ index 0000000..439fe74
 +                overflow: "hidden",
 +                textOverflow: "ellipsis",
 +              }}
-+              title={message.subject ?? message.text}
++              title={message.subject ?? message.text ?? undefined}
 +            >
 +              <strong style={{ fontWeight: 600 }}>{from}</strong>
 +              <span style={{ color: secondary }}> → {to} · </span>
@@ -3739,182 +3254,3 @@ index 49fc303..e7e6fbc 100644
                </span>
                {config.mode === "simple" && config.showsNumbers && (
                  <span
-diff --git a/src/packages/protocol/src/index.ts b/src/packages/protocol/src/index.ts
-index 97b2019..98443b6 100644
---- a/src/packages/protocol/src/index.ts
-+++ b/src/packages/protocol/src/index.ts
-@@ -439,6 +439,146 @@ export interface RequestDelivery {
-   reason: string | null;
-   at: string;
- }
-+/** The kinds a cross-Agent message can take (design: note, request, reply,
-+ * handoff, broadcast). Kind is display and reply semantics; `to` decides who
-+ * receives it. */
-+export type AgentMessageKind =
-+  "note" | "request" | "reply" | "handoff" | "broadcast";
-+/** A message's own state, and a recipient's copy of it. `held` waits for a
-+ * person in Agent HUD; it is not a client approval card. */
-+export type AgentMessageState =
-+  | "queued"
-+  | "held"
-+  | "delivered"
-+  | "read"
-+  | "replied"
-+  | "claimed"
-+  | "completed"
-+  | "expired"
-+  | "rejected";
-+/** The policy judged when the message was written. */
-+export type AgentMessagePolicy = "allow" | "ask" | "auto" | "deny";
-+/** A participant is a session; the Agent is one of its attributes. */
-+export interface AgentMessageParticipant {
-+  /** A source id, as `Session.source` writes it ("claude", "codex", "cursor",
-+   * "deepseek", "antigravity", "qwen"…), or "user"/"system" for people. */
-+  agent: string;
-+  session?: string | null;
-+  turn?: string | null;
-+  /** The relay judged the caller itself; false when the client sent no
-+   * session identity. */
-+  verified?: boolean;
-+}
-+export type AgentMessageRecipientKind =
-+  "session" | "agent" | "channel" | "broadcast" | "user";
-+export interface AgentMessageRecipient {
-+  kind: AgentMessageRecipientKind;
-+  /** A session id, an agent id, a channel name, or ""/"user". */
-+  value: string;
-+  agent?: string | null;
-+  session?: string | null;
-+}
-+/** A reference passed with a message; the body never carries a transcript. */
-+export interface AgentMessageArtifact {
-+  kind: "file" | "session" | "url" | "commit";
-+  value: string;
-+  note?: string | null;
-+}
-+/** The actions a message offers here (the ones a person may take). */
-+export type AgentMessageActionName =
-+  "approve" | "reject" | "claim" | "ack" | "complete" | "reply";
-+/** One message as the snapshot and the messages query carry it. */
-+export interface AgentMessage {
-+  id: string;
-+  /** The first message's id; replies keep it. */
-+  threadId: string;
-+  replyTo?: string | null;
-+  kind: AgentMessageKind;
-+  from: AgentMessageParticipant;
-+  to?: AgentMessageRecipient | null;
-+  /** The selector the sender used ("agent:codex", "channel:repo"), when Core
-+   * reports it. */
-+  toSelector?: string | null;
-+  createdBy?: "agent" | "user" | "system";
-+  state: AgentMessageState;
-+  policy?: AgentMessagePolicy | null;
-+  subject?: string | null;
-+  /** Body text; the snapshot's `latest` truncates it, the messages query does not. */
-+  text: string;
-+  artifacts?: AgentMessageArtifact[];
-+  constraints?: string[];
-+  createdAt: string;
-+  expiresAt?: string | null;
-+  replyBy?: string | null;
-+  /** Unread for the person reading this HUD. */
-+  unread?: boolean;
-+  actions?: AgentMessageActionName[];
-+  claimedBy?: string | null;
-+}
-+/** What the inbox's left column lists: one thread, summarised. */
-+export interface AgentMessageThreadSummary {
-+  id: string;
-+  subject: string | null;
-+  unread: number;
-+  held: number;
-+  count: number;
-+  updatedAt: string;
-+  /** `held` when any message waits, else the newest message's state. */
-+  state: AgentMessageState;
-+  from: AgentMessageParticipant;
-+  to?: AgentMessageRecipient | null;
-+}
-+/** The snapshot's bounded message facts: counts for the HUD, and the newest
-+ * five messages with their bodies cut to 200 characters. */
-+export interface AgentMessagesSummary {
-+  revision: number;
-+  unread: number;
-+  held: number;
-+  byAgent: Record<string, number>;
-+  latest: AgentMessage[];
-+  paused: boolean;
-+}
-+/** A read of the message ledger: the inbox, or one thread. */
-+export interface AgentMessagesQuery {
-+  /** Omitted means the inbox, newest threads first. */
-+  threadId?: string;
-+  unreadOnly?: boolean;
-+  /** Defaults to 50; Core accepts at most 50 for a thread and 20 for an inbox. */
-+  limit?: number;
-+  cursor?: string | null;
-+}
-+export interface AgentMessagesResponse {
-+  kind: "messages";
-+  revision: number;
-+  generatedAt: string;
-+  view: "inbox" | "thread";
-+  items: AgentMessage[];
-+  /** The inbox's threads; absent when Core returns messages only. */
-+  threads?: AgentMessageThreadSummary[];
-+  nextCursor: string | null;
-+  unread: number;
-+  held: number;
-+  paused: boolean;
-+}
-+/** What a person may do to the channel from here. Sending and replying use
-+ * the same method, so the HUD keeps one write path. */
-+export type AgentMessageAction =
-+  | { action: "approve"; id: string; always?: boolean }
-+  | { action: "reject"; id: string; reason?: string }
-+  | { action: "ack"; id: string; state?: "read" | "done" }
-+  | { action: "claim"; id: string }
-+  | { action: "complete"; id: string; text?: string }
-+  | { action: "reply"; replyTo: string; text: string; subject?: string }
-+  | {
-+      action: "send";
-+      to: string;
-+      kind: AgentMessageKind;
-+      text: string;
-+      subject?: string;
-+      replyByMinutes?: number;
-+    }
-+  | { action: "pause" | "resume" }
-+  | { action: "revoke_permission"; from: string; to: string };
- export interface Capability {
-   id: string;
-   title: string;
-@@ -517,6 +657,8 @@ export interface AppSettings {
-   hudVisible: boolean;
-   showMenuBarIcon?: boolean;
-   hudTools?: boolean;
-+  /** The cross-Agent message channel's own switch; off by default, as hudTools is. */
-+  agentMessages?: boolean;
-   /** Answer the Claude desktop app's questions on the HUD through Agent HUD's Claude Code plugin; on unless turned off. */
-   claudeAnswers?: boolean;
- }
-@@ -604,6 +746,9 @@ export interface Snapshot {
-   providers: Provider[];
-   accounts?: Account[];
-   approvals: Approval[];
-+  /** Cross-Agent message counts and the newest messages, when Core's message
-+   * channel is on; absent in a build without it. */
-+  agentMessages?: AgentMessagesSummary;
-   /** Native client receipts; queue acceptance alone is not delivery confirmation. */
-   requestDeliveries?: RequestDelivery[];
-   settings: AppSettings;
-@@ -940,6 +1085,8 @@ export type NativeMethod =
-   | "price_list"
-   | "statistics"
-   | "sessions"
-+  | "messages"
-+  | "message_action"
-   | "refresh"
-   | "set_setting"
-   | "antigravity_cli_status"

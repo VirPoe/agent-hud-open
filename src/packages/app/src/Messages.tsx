@@ -11,9 +11,7 @@ import {
 } from "react";
 import {
   Check,
-  CheckCheck,
   Clipboard,
-  CornerDownLeft,
   FileCode2,
   GitCommitHorizontal,
   Hash,
@@ -42,7 +40,6 @@ import type {
   AgentMessage,
   AgentMessageArtifact,
   AgentMessageKind,
-  AgentMessageParticipant,
   AgentMessageRecipient,
   AgentMessageState,
   NativeMethod,
@@ -50,9 +47,8 @@ import type {
 } from "./lib/types";
 import {
   artifactSession,
-  messageActions,
+  messageHeld,
   messagePreview,
-  messageUnread,
   type MessageFilter,
   type MessageThread,
 } from "./lib/messages";
@@ -88,13 +84,6 @@ const stateNames: Record<AgentMessageState, [string, string]> = {
   completed: ["Completed", "已完成"],
   expired: ["Expired", "已过期"],
   rejected: ["Rejected", "已拒绝"],
-};
-
-const policyNames: Record<string, [string, string]> = {
-  allow: ["Allowed", "已允许"],
-  ask: ["Ask first", "发送前询问"],
-  auto: ["Automatic", "自动放行"],
-  deny: ["Denied", "已拒绝"],
 };
 
 const modeNotices: Record<Exclude<MessagesMode, "live">, [string, string]> = {
@@ -205,6 +194,7 @@ export function HeldMessageActions({
   zh,
   theme,
   busy,
+  canAct = true,
   onApprove,
   onReject,
 }: {
@@ -212,13 +202,18 @@ export function HeldMessageActions({
   zh: boolean;
   theme: Theme;
   busy: boolean;
+  /** False in preview, degraded or unavailable mode: the local action needs
+   * the running engine. */
+  canAct?: boolean;
   onApprove: (always: boolean) => void;
   onReject: () => void;
 }) {
   const t = (en: string, cn: string) => (zh ? cn : en);
   const [always, setAlways] = useState(false);
   const from = agentLabel(message.from, zh);
-  const to = recipientLabel(message.to, message.toSelector, zh);
+  const to = recipientLabel(message.to, zh);
+  const pair = message.to?.length ? `${from} → ${to}` : from;
+  const disabled = busy || !canAct;
   return (
     <div
       style={{
@@ -240,11 +235,21 @@ export function HeldMessageActions({
         />
         <span style={{ fontSize: 11.5, lineHeight: 1.45, color: theme.text }}>
           {t(
-            `Held by the ask policy. ${from} → ${to} waits for your approval before anyone receives it.`,
-            `被“发送前询问”策略拦下：${from} → ${to}，批准后才会送达。`,
+            `Held for your approval. ${pair} waits before anyone receives it.`,
+            `此消息等待你批准：${pair}，批准后才会送达。`,
           )}
         </span>
       </div>
+      {!canAct && (
+        <span
+          style={{ fontSize: 10.5, lineHeight: 1.4, color: theme.secondary }}
+        >
+          {t(
+            "Approval needs the local engine; this preview can’t deliver the message.",
+            "批准需要本地引擎运行；预览模式下无法真正送达。",
+          )}
+        </span>
+      )}
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
         <label
           style={{
@@ -253,35 +258,35 @@ export function HeldMessageActions({
             gap: 5,
             fontSize: 11,
             color: theme.secondary,
-            cursor: busy ? "default" : "pointer",
+            cursor: disabled ? "default" : "pointer",
           }}
         >
           <input
             type="checkbox"
             checked={always}
-            disabled={busy}
+            disabled={disabled}
             onChange={(event) => setAlways(event.target.checked)}
             style={{ width: 12, height: 12, margin: 0 }}
           />
-          {t(`Always allow ${from} → ${to}`, `总是允许 ${from} → ${to}`)}
+          {t(`Always allow ${pair}`, `总是允许 ${pair}`)}
         </label>
         <span style={{ flex: 1 }} />
         <button
           type="button"
-          disabled={busy}
+          disabled={disabled}
           onClick={onReject}
           className="messages-action"
-          style={compactButton(theme, "deny", busy)}
+          style={compactButton(theme, "deny", disabled)}
         >
           <X size={10} strokeWidth={2.6} aria-hidden="true" />
           {t("Reject", "拒绝")}
         </button>
         <button
           type="button"
-          disabled={busy}
+          disabled={disabled}
           onClick={() => onApprove(always)}
           className="messages-action"
-          style={compactButton(theme, "allow", busy)}
+          style={compactButton(theme, "allow", disabled)}
         >
           <Check size={10} strokeWidth={2.6} aria-hidden="true" />
           {t("Approve", "批准")}
@@ -310,7 +315,7 @@ function compactButton(
       fontSize: 11,
       fontWeight: 500,
       cursor: busy ? "default" : "pointer",
-      opacity: busy ? 0.6 : 1,
+      opacity: busy ? 0.45 : 1,
     } as CSSProperties;
   if (tone === "deny")
     return {
@@ -326,7 +331,7 @@ function compactButton(
       fontSize: 11,
       fontWeight: 500,
       cursor: busy ? "default" : "pointer",
-      opacity: busy ? 0.6 : 1,
+      opacity: busy ? 0.45 : 1,
     } as CSSProperties;
   return {
     display: "inline-flex",
@@ -341,45 +346,49 @@ function compactButton(
     fontSize: 11,
     fontWeight: 500,
     cursor: busy ? "default" : "pointer",
-    opacity: busy ? 0.6 : 1,
+    opacity: busy ? 0.45 : 1,
   } as CSSProperties;
 }
 
-function agentLabel(participant: AgentMessageParticipant, zh: boolean) {
+function agentLabel(participant: AgentMessage["from"], zh: boolean) {
   if (participant.agent === "user") return zh ? "你" : "You";
   if (participant.agent === "system") return zh ? "系统" : "System";
   return agentVendorName(participant.agent);
 }
 
-function participantLine(participant: AgentMessageParticipant, zh: boolean) {
+function participantLine(participant: AgentMessage["from"], zh: boolean) {
   const name = agentLabel(participant, zh);
   const session = shortSession(participant.session);
   return session ? `${name} · ${session}` : name;
 }
 
-function recipientLabel(
-  recipient: AgentMessageRecipient | null | undefined,
-  selector: string | null | undefined,
-  zh: boolean,
-) {
-  const value =
-    recipient ??
-    (selector ? { kind: "agent" as const, value: selector } : null);
-  if (!value) return zh ? "未知收件人" : "Unknown recipient";
-  switch (value.kind) {
+function recipientOne(recipient: AgentMessageRecipient, zh: boolean) {
+  switch (recipient.kind) {
     case "user":
       return zh ? "你" : "You";
     case "broadcast":
       return zh ? "全部智能体" : "All agents";
     case "channel":
-      return `#${value.value}`;
+      return `#${recipient.value}`;
     case "session":
-      return `${agentVendorName(value.agent ?? value.value.split("/")[0])} · ${shortSession(value.session ?? value.value) ?? ""}`;
+      return `${agentVendorName(recipient.agent ?? recipient.value.split("/")[0] ?? recipient.value)} · ${
+        shortSession(recipient.session ?? recipient.value) ?? ""
+      }`;
     default:
       return zh
-        ? `${agentVendorName(value.value)}（任一会话）`
-        : `${agentVendorName(value.value)} (any session)`;
+        ? `${agentVendorName(recipient.agent ?? recipient.value)}（任一会话）`
+        : `${agentVendorName(recipient.agent ?? recipient.value)} (any session)`;
   }
+}
+
+function recipientLabel(
+  recipients: AgentMessageRecipient[] | null | undefined,
+  zh: boolean,
+) {
+  if (!recipients?.length) return zh ? "未知收件人" : "Unknown recipient";
+  const labels = recipients.map((recipient) => recipientOne(recipient, zh));
+  if (labels.length <= 2) return labels.join(zh ? "、" : ", ");
+  return `${labels.slice(0, 2).join(zh ? "、" : ", ")} +${labels.length - 2}`;
 }
 
 export default function Messages({
@@ -395,18 +404,15 @@ export default function Messages({
   const [filter, setFilter] = useState<MessageFilter>("all");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<string | null>(null);
-  const [compose, setCompose] = useState(false);
-  const [replyText, setReplyText] = useState("");
-  const [replyTo, setReplyTo] = useState<string | null>(null);
   const [channelOn, setChannelOn] = useState(
     snapshot.settings.agentMessages !== false,
   );
   const listRef = useRef<HTMLUListElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
-  const composerRef = useRef<HTMLTextAreaElement>(null);
   const messages = useMessages({ snapshot, active, filter, search, action });
   const { selected, selectedId, visibleThreads } = messages;
-  const readOnly = messages.mode === "unavailable";
+  const canAct = messages.mode === "live";
+  const readOnly = !canAct;
 
   useEffect(() => {
     setChannelOn(snapshot.settings.agentMessages !== false);
@@ -417,12 +423,6 @@ export default function Messages({
     const timer = setTimeout(() => setStatus(null), 4000);
     return () => clearTimeout(timer);
   }, [status]);
-
-  useEffect(() => {
-    setReplyTo(null);
-    setReplyText("");
-    setCompose(false);
-  }, [selectedId]);
 
   const scrollToEnd = useCallback(() => {
     const element = threadRef.current;
@@ -455,27 +455,6 @@ export default function Messages({
     },
     [action, t],
   );
-
-  const target =
-    replyTo ??
-    selected?.messages.filter((message) => message.from.agent !== "user").at(-1)
-      ?.id ??
-    selected?.messages.at(-1)?.id ??
-    null;
-  const targetMessage = selected?.messages.find(
-    (message) => message.id === target,
-  );
-
-  const sendReply = useCallback(async () => {
-    if (!target || !replyText.trim()) return;
-    const ok = await messages.reply(target, replyText.trim());
-    if (ok) {
-      setReplyText("");
-      setReplyTo(null);
-      setStatus(t("Reply sent", "回复已发送"));
-      requestAnimationFrame(scrollToEnd);
-    }
-  }, [messages, replyText, scrollToEnd, t, target]);
 
   const toggleChannel = useCallback(
     async (next: boolean) => {
@@ -610,10 +589,11 @@ export default function Messages({
             variant="outline"
             size="sm"
             className="messages-new"
-            onClick={() => {
-              setCompose(true);
-              setReplyTo(null);
-            }}
+            disabled
+            title={t(
+              "Sending as the person needs a local send action; agents send through hud_message_send.",
+              "以人的身份发送需要后端提供本地发送动作；智能体通过 hud_message_send 发送。",
+            )}
           >
             <MessageSquarePlus size={12} aria-hidden="true" />
             {t("New message", "新消息")}
@@ -718,7 +698,7 @@ export default function Messages({
                             <span className="sr-only">
                               {t(" to ", " 发给 ")}
                             </span>
-                            {recipientLabel(thread.to, null, zh)}
+                            {recipientLabel(thread.to, zh)}
                           </span>
                         </span>
                         <span className="messages-row-tags">
@@ -762,6 +742,20 @@ export default function Messages({
                 ))}
               </ul>
             )}
+            {messages.hasMore && (
+              <div className="messages-load-more">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={messages.loadingMore}
+                  onClick={messages.loadMore}
+                >
+                  {messages.loadingMore
+                    ? t("Loading…", "加载中…")
+                    : t("Load older messages", "加载更早的消息")}
+                </Button>
+              </div>
+            )}
           </div>
           <div className="messages-sidebar-foot">
             {notice && (
@@ -784,6 +778,19 @@ export default function Messages({
                 </Button>
               </p>
             )}
+            <p
+              className="messages-backend-gap"
+              role="note"
+              title={t(
+                "Person-side send, reply and read-ack are not in the local API yet.",
+                "人侧发送、回复与已读回执尚未进入本地接口。",
+              )}
+            >
+              {t(
+                "Person send/reply/ack: not in the local API yet",
+                "人侧发送/回复/已读：本地接口未提供",
+              )}
+            </p>
             {snapshot.settings.agentMessages !== undefined && (
               <label className="messages-channel-toggle">
                 <span>
@@ -815,29 +822,11 @@ export default function Messages({
           role="region"
           aria-label={t("Message detail", "消息详情")}
         >
-          {compose ? (
-            <Composer
-              zh={zh}
-              theme={theme}
-              busy={messages.acting === "send"}
-              error={messages.actionError}
-              onCancel={() => {
-                setCompose(false);
-                messages.clearActionError();
-              }}
-              onSend={async (draft) => {
-                const ok = await messages.send(draft);
-                if (ok) {
-                  setCompose(false);
-                  setStatus(t("Message sent", "消息已发送"));
-                }
-              }}
-            />
-          ) : !selected ? (
+          {!selected ? (
             <div className="messages-empty-detail">
               <MailOpen size={26} color={theme.tertiary} aria-hidden="true" />
               <strong>
-                {readOnly
+                {messages.mode === "unavailable"
                   ? t(
                       "The message channel is not available yet.",
                       "消息通道尚未就绪。",
@@ -846,19 +835,10 @@ export default function Messages({
               </strong>
               <span style={{ color: theme.secondary }}>
                 {t(
-                  "Messages from other agents wait here until you read or approve them.",
-                  "其他智能体发来的消息会停在这里，等你阅读或批准。",
+                  "Messages from other agents wait here until you approve them.",
+                  "其他智能体发来的消息会停在这里，等你批准。",
                 )}
               </span>
-              {!readOnly && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setCompose(true)}
-                >
-                  {t("Write a message", "写一条消息")}
-                </Button>
-              )}
             </div>
           ) : (
             <ThreadView
@@ -868,26 +848,25 @@ export default function Messages({
               now={now}
               light={light}
               busy={messages.acting}
+              canAct={canAct}
               detailLoading={messages.detailLoading}
-              target={targetMessage ?? null}
-              replyText={replyText}
-              onReplyText={setReplyText}
-              composerRef={composerRef}
+              detailError={messages.detailError}
+              detailHasMore={messages.detailHasMore}
+              loadingMore={messages.loadingMore}
               scrollRef={threadRef}
-              onReplyTo={(id) => {
-                setReplyTo(id);
-                setReplyText("");
-                requestAnimationFrame(() => composerRef.current?.focus());
-              }}
-              onCancelReplyTo={() => setReplyTo(null)}
+              onLoadMore={messages.loadMoreThread}
               onCopy={copy}
               onOpenSession={openSession}
-              onApprove={(id, always) => void messages.approve(id, always)}
-              onReject={(id) => void messages.reject(id)}
-              onAck={(id, state) => void messages.ack(id, state)}
-              onClaim={(id) => void messages.claim(id)}
-              onComplete={(id) => void messages.complete(id)}
-              onSendReply={sendReply}
+              onApprove={(id, always) => {
+                void messages.approve(id, always).then((ok) => {
+                  if (ok) setStatus(t("Message approved", "消息已批准"));
+                });
+              }}
+              onReject={(id) => {
+                void messages.reject(id).then((ok) => {
+                  if (ok) setStatus(t("Message rejected", "消息已拒绝"));
+                });
+              }}
             />
           )}
           <div className="messages-status" role="status" aria-live="polite">
@@ -920,21 +899,16 @@ function ThreadView({
   light,
   busy,
   detailLoading,
-  target,
-  replyText,
-  onReplyText,
-  composerRef,
+  canAct,
+  detailError,
+  detailHasMore,
+  loadingMore,
   scrollRef,
-  onReplyTo,
-  onCancelReplyTo,
+  onLoadMore,
   onCopy,
   onOpenSession,
   onApprove,
   onReject,
-  onAck,
-  onClaim,
-  onComplete,
-  onSendReply,
 }: {
   thread: MessageThread;
   zh: boolean;
@@ -942,43 +916,23 @@ function ThreadView({
   now: number;
   light: boolean;
   busy: string | null;
+  canAct: boolean;
   detailLoading: boolean;
-  target: AgentMessage | null;
-  replyText: string;
-  onReplyText: (value: string) => void;
-  composerRef: RefObject<HTMLTextAreaElement | null>;
+  detailError: string | null;
+  detailHasMore: boolean;
+  loadingMore: boolean;
   scrollRef: RefObject<HTMLDivElement | null>;
-  onReplyTo: (id: string) => void;
-  onCancelReplyTo: () => void;
+  onLoadMore: () => void;
   onCopy: (text: string) => void;
   onOpenSession: (id: string) => void;
   onApprove: (id: string, always: boolean) => void;
   onReject: (id: string) => void;
-  onAck: (id: string, state: "read" | "done") => void;
-  onClaim: (id: string) => void;
-  onComplete: (id: string) => void;
-  onSendReply: () => void;
 }) {
   const t = (en: string, cn: string) => (zh ? cn : en);
   const first = thread.messages[0];
   const last = thread.messages.at(-1);
-  const policyMessage =
-    [...thread.messages]
-      .reverse()
-      .find((message) => message.from.agent !== "user") ?? first;
-  const replyTarget = target ?? last ?? null;
-  const canReply = Boolean(
-    replyTarget &&
-    replyTarget.state !== "expired" &&
-    replyTarget.state !== "rejected",
-  );
-  const replyBy = replyTarget?.replyBy
-    ? exactTime(replyTarget.replyBy, zh)
-    : null;
+  const replyBy = last?.replyBy ? exactTime(last.replyBy, zh) : null;
   const expires = last?.expiresAt ? exactTime(last.expiresAt, zh) : null;
-  const unread = thread.messages.filter(
-    (message) => messageUnread(message) && message.state !== "held",
-  );
 
   return (
     <>
@@ -995,19 +949,6 @@ function ThreadView({
               <Chip color={stateColor(theme, thread.state)}>
                 {stateNames[thread.state][zh ? 1 : 0]}
               </Chip>
-              {policyMessage?.policy && (
-                <Chip
-                  color={
-                    policyMessage.policy === "deny"
-                      ? red(theme)
-                      : theme.secondary
-                  }
-                >
-                  {t("Policy", "策略")}:{" "}
-                  {policyNames[policyMessage.policy]?.[zh ? 1 : 0] ??
-                    policyMessage.policy}
-                </Chip>
-              )}
             </div>
             <h2 id="message-thread-heading">
               {messagePreview(thread.subject, 160) ||
@@ -1020,7 +961,7 @@ function ThreadView({
               <span>{participantLine(thread.from, zh)}</span>
               <span aria-hidden="true"> → </span>
               <span className="sr-only">{t(" to ", " 发给 ")}</span>
-              <span>{recipientLabel(thread.to, first?.toSelector, zh)}</span>
+              <span>{recipientLabel(thread.to, zh)}</span>
               <span aria-hidden="true"> · </span>
               <span>{whenLabel(thread.updatedAt, now, zh)}</span>
               {replyBy && (
@@ -1044,26 +985,28 @@ function ThreadView({
             </p>
           </div>
           <div className="messages-thread-tools">
-            {unread.length > 1 && (
+            {detailHasMore && (
               <Button
                 variant="outline"
                 size="sm"
-                disabled={Boolean(busy)}
-                onClick={() => {
-                  for (const message of unread) onAck(message.id, "read");
-                }}
+                disabled={loadingMore}
+                onClick={onLoadMore}
+                title={t(
+                  "Read the next page of this thread",
+                  "读取此线程的下一页",
+                )}
               >
-                <CheckCheck size={11} aria-hidden="true" />
-                {t("Mark all read", "全部标为已读")}
+                {loadingMore
+                  ? t("Loading…", "加载中…")
+                  : t("Load older", "加载更早")}
               </Button>
             )}
             <Button
               variant="outline"
               size="sm"
-              disabled={!last}
+              disabled={!last?.text}
               onClick={() => {
-                const message = replyTarget ?? last;
-                if (message) onCopy(message.text);
+                if (last?.text) onCopy(last.text);
               }}
             >
               <Clipboard size={11} aria-hidden="true" />
@@ -1083,6 +1026,18 @@ function ThreadView({
         {detailLoading && (
           <p className="messages-hint" role="status">
             {t("Reading the thread…", "正在读取线程…")}
+          </p>
+        )}
+        {detailError && (
+          <p
+            className="messages-hint"
+            role="alert"
+            style={{ color: red(theme) }}
+          >
+            {t(
+              "Couldn’t read the rest of the thread.",
+              "无法读取线程的其余部分。",
+            )}
           </p>
         )}
       </div>
@@ -1106,85 +1061,51 @@ function ThreadView({
             now={now}
             light={light}
             busy={Boolean(busy)}
-            isReplyTarget={message.id === replyTarget?.id}
-            onReplyTo={onReplyTo}
+            canAct={canAct}
             onCopy={onCopy}
             onOpenSession={onOpenSession}
             onApprove={onApprove}
             onReject={onReject}
-            onAck={onAck}
-            onClaim={onClaim}
-            onComplete={onComplete}
           />
         ))}
       </div>
 
       <div
-        className="messages-composer"
+        className="messages-composer messages-composer-disabled"
+        aria-disabled="true"
         style={{ borderTop: `1px solid ${theme.divider}` }}
       >
-        {replyTarget && (
-          <div className="messages-reply-to" style={{ color: theme.secondary }}>
-            <CornerDownLeft size={11} aria-hidden="true" />
-            <span>
-              {t("Reply to ", "回复 ")}
-              <strong style={{ color: theme.text }}>
-                {participantLine(replyTarget.from, zh)}
-              </strong>
-            </span>
-            <span style={{ flex: 1 }} />
-            <button
-              type="button"
-              className="messages-icon-button"
-              aria-label={t("Clear reply target", "清除回复对象")}
-              onClick={onCancelReplyTo}
-              style={{ color: theme.secondary }}
-            >
-              <X size={10} aria-hidden="true" />
-            </button>
-          </div>
-        )}
         <textarea
-          ref={composerRef}
-          value={replyText}
-          disabled={!canReply || busy === "reply"}
-          onChange={(event) => onReplyText(event.target.value)}
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              (event.metaKey || event.ctrlKey) &&
-              !event.nativeEvent.isComposing
-            ) {
-              event.preventDefault();
-              onSendReply();
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              onReplyText("");
-            }
-          }}
+          disabled
+          rows={2}
           aria-label={t("Reply as yourself", "以你的身份回复")}
-          placeholder={
-            canReply
-              ? t("Reply as yourself. ⌘↵ sends.", "以你的身份回复，⌘↵ 发送。")
-              : t("This thread is closed.", "这个线程已关闭。")
-          }
+          placeholder={t(
+            "Person-side reply is not available yet.",
+            "人侧回复尚未提供。",
+          )}
           style={{
             border: `1px solid ${theme.border}`,
             background: theme.light ? "#fff" : "#1c1c1e",
-            color: theme.text,
+            color: theme.tertiary,
+            cursor: "not-allowed",
           }}
         />
         <div className="messages-composer-actions">
           <span style={{ color: theme.tertiary }}>
             {t(
-              "A reply goes to the whole thread; it never enters another agent’s transcript.",
-              "回复只进入本线程，不会写入其他智能体的 transcript。",
+              "Agents can reply through hud_message_reply; the local API does not expose a person-side reply, so this box is read-only.",
+              "智能体可通过 hud_message_reply 回复；本地接口不提供人侧回复，因此此框为只读。",
             )}
           </span>
           <Button
             size="sm"
-            disabled={!canReply || !replyText.trim() || busy === "reply"}
-            onClick={onSendReply}
+            variant="outline"
+            disabled
+            style={{ opacity: 0.55 }}
+            title={t(
+              "Needs a local person-side reply action",
+              "需要后端提供本地人侧回复动作",
+            )}
           >
             {t("Send reply", "发送回复")}
           </Button>
@@ -1201,15 +1122,11 @@ function MessageBubble({
   now,
   light,
   busy,
-  isReplyTarget,
-  onReplyTo,
+  canAct,
   onCopy,
   onOpenSession,
   onApprove,
   onReject,
-  onAck,
-  onClaim,
-  onComplete,
 }: {
   message: AgentMessage;
   zh: boolean;
@@ -1217,29 +1134,23 @@ function MessageBubble({
   now: number;
   light: boolean;
   busy: boolean;
-  isReplyTarget: boolean;
-  onReplyTo: (id: string) => void;
+  canAct: boolean;
   onCopy: (text: string) => void;
   onOpenSession: (id: string) => void;
   onApprove: (id: string, always: boolean) => void;
   onReject: (id: string) => void;
-  onAck: (id: string, state: "read" | "done") => void;
-  onClaim: (id: string) => void;
-  onComplete: (id: string) => void;
 }) {
   const t = (en: string, cn: string) => (zh ? cn : en);
   const user = message.from.agent === "user";
-  const actions = messageActions(message);
-  const unread = messageUnread(message) && message.state !== "held";
   return (
     <article
-      className={`messages-bubble${user ? " is-user" : ""}${isReplyTarget ? " is-target" : ""}`}
+      className={`messages-bubble${user ? " is-user" : ""}`}
       aria-label={t(
         `Message from ${agentLabel(message.from, zh)}`,
         `来自 ${agentLabel(message.from, zh)} 的消息`,
       )}
       style={{
-        border: `1px solid ${isReplyTarget ? `${theme.action}66` : theme.border}`,
+        border: `1px solid ${theme.border}`,
         background: theme.light ? "#fff" : "rgba(255,255,255,.05)",
       }}
     >
@@ -1281,7 +1192,12 @@ function MessageBubble({
       </header>
 
       <div className="messages-bubble-body">
-        {inlineMarkdown(message.text).map((line, index) => (
+        {!message.text && (
+          <p style={{ color: theme.tertiary }}>
+            {t("The body was purged.", "正文已清除。")}
+          </p>
+        )}
+        {inlineMarkdown(message.text ?? "").map((line, index) => (
           <p key={index}>
             {line.length === 0
               ? "\u00a0"
@@ -1344,61 +1260,27 @@ function MessageBubble({
         </div>
       )}
 
-      {message.state === "held" && (
+      {messageHeld(message) && (
         <HeldMessageActions
           message={message}
           zh={zh}
           theme={theme}
           busy={busy}
+          canAct={canAct}
           onApprove={(force) => onApprove(message.id, force)}
           onReject={() => onReject(message.id)}
         />
       )}
 
       <footer className="messages-bubble-actions">
-        {unread && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => onAck(message.id, "read")}
-          >
-            <Check size={11} aria-hidden="true" />
-            {t("Mark read", "标为已读")}
-          </Button>
-        )}
-        {actions.includes("claim") && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => onClaim(message.id)}
-          >
-            {t("Claim", "认领")}
-          </Button>
-        )}
-        {actions.includes("complete") && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => onComplete(message.id)}
-          >
-            <CheckCheck size={11} aria-hidden="true" />
-            {t("Complete", "完成")}
-          </Button>
-        )}
-        {actions.includes("reply") && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={busy}
-            onClick={() => onReplyTo(message.id)}
-          >
-            {t("Reply", "回复")}
-          </Button>
-        )}
-        <Button variant="ghost" size="sm" onClick={() => onCopy(message.text)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={!message.text}
+          onClick={() => {
+            if (message.text) onCopy(message.text);
+          }}
+        >
           <Clipboard size={11} aria-hidden="true" />
           {t("Copy", "复制")}
         </Button>
@@ -1412,13 +1294,8 @@ function MessageBubble({
           </Button>
         )}
         <span style={{ flex: 1 }} />
-        {message.policy && (
-          <Chip
-            color={message.policy === "deny" ? red(theme) : theme.secondary}
-            title={t("Policy when written", "写入时的策略")}
-          >
-            {policyNames[message.policy]?.[zh ? 1 : 0] ?? message.policy}
-          </Chip>
+        {message.to?.some((recipient) => recipient.state === "held") && (
+          <Chip color={theme.warning}>{t("Held", "待批准")}</Chip>
         )}
       </footer>
     </article>
@@ -1486,128 +1363,5 @@ function ArtifactChip({
       <Icon size={11} aria-hidden="true" />
       <span>{label}</span>
     </button>
-  );
-}
-
-function Composer({
-  zh,
-  theme,
-  busy,
-  error,
-  onCancel,
-  onSend,
-}: {
-  zh: boolean;
-  theme: Theme;
-  busy: boolean;
-  error: string | null;
-  onCancel: () => void;
-  onSend: (draft: {
-    to: string;
-    kind: AgentMessageKind;
-    text: string;
-    subject?: string;
-  }) => void;
-}) {
-  const t = (en: string, cn: string) => (zh ? cn : en);
-  const [to, setTo] = useState("agent:codex");
-  const [kind, setKind] = useState<AgentMessageKind>("note");
-  const [subject, setSubject] = useState("");
-  const [text, setText] = useState("");
-  const valid = to.trim().length > 0 && text.trim().length > 0;
-  return (
-    <form
-      className="messages-compose"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!valid) return;
-        onSend({
-          to: to.trim(),
-          kind,
-          text: text.trim(),
-          ...(subject.trim() ? { subject: subject.trim() } : {}),
-        });
-      }}
-    >
-      <h2>{t("New message", "新消息")}</h2>
-      <p style={{ color: theme.secondary }}>
-        {t(
-          "Sent as you. It lands in another agent’s inbox; it never enters its transcript.",
-          "以你的身份发送，消息进入对方收件箱，不会注入其 transcript。",
-        )}
-      </p>
-      <label className="messages-field">
-        <span>{t("To", "收件人")}</span>
-        <Input
-          value={to}
-          onChange={(event) => setTo(event.target.value)}
-          spellCheck={false}
-          autoComplete="off"
-          placeholder={t(
-            "agent:codex, session:claude/<id>, channel:repo, user",
-            "agent:codex、session:claude/<id>、channel:repo、user",
-          )}
-          aria-label={t("Recipient", "收件人")}
-        />
-      </label>
-      <label className="messages-field">
-        <span>{t("Kind", "类型")}</span>
-        <select
-          value={kind}
-          onChange={(event) => setKind(event.target.value as AgentMessageKind)}
-          aria-label={t("Message kind", "消息类型")}
-          style={{
-            height: 28,
-            borderRadius: 6,
-            border: `1px solid ${theme.border}`,
-            background: theme.light ? "#fff" : "#1c1c1e",
-            color: theme.text,
-            fontSize: 12,
-            padding: "0 8px",
-          }}
-        >
-          {(Object.keys(kindNames) as AgentMessageKind[]).map((value) => (
-            <option key={value} value={value}>
-              {kindNames[value][zh ? 1 : 0]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="messages-field">
-        <span>{t("Subject", "主题")}</span>
-        <Input
-          value={subject}
-          onChange={(event) => setSubject(event.target.value)}
-          aria-label={t("Subject", "主题")}
-        />
-      </label>
-      <label className="messages-field">
-        <span>{t("Message", "正文")}</span>
-        <textarea
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          aria-label={t("Message body", "消息正文")}
-          rows={6}
-          style={{
-            border: `1px solid ${theme.border}`,
-            background: theme.light ? "#fff" : "#1c1c1e",
-            color: theme.text,
-          }}
-        />
-      </label>
-      {error && (
-        <p role="alert" style={{ color: red(theme), fontSize: 11 }}>
-          {error}
-        </p>
-      )}
-      <div className="messages-compose-actions">
-        <Button type="button" variant="outline" size="sm" onClick={onCancel}>
-          {t("Cancel", "取消")}
-        </Button>
-        <Button type="submit" size="sm" disabled={!valid || busy}>
-          {t("Send", "发送")}
-        </Button>
-      </div>
-    </form>
   );
 }

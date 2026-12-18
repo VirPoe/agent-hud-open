@@ -7,7 +7,6 @@ import {
   type ReactNode,
 } from "react";
 import type {
-  AgentMessageAction,
   Session,
   SourcePreferences,
   SessionsQuery,
@@ -21,6 +20,12 @@ import {
   shownAnswer,
   type PanelAnswer,
 } from "./panel-answers";
+/** The HUD card only takes the two local actions Core exposes for a held
+ * message; the page owns the rest. */
+type HeldMessageAction =
+  | { action: "approve"; messageId: string; always?: boolean }
+  | { action: "reject"; messageId: string };
+
 export interface PanelServices {
   query(
     method: "statistics" | "sessions",
@@ -34,8 +39,8 @@ export interface PanelServices {
   openSettingsPage?(page: string): void;
   /** The Messages page, where held messages are approved and threads read. */
   openMessages?(): void;
-  /** Approve, reject or pause the message channel from a HUD card. */
-  messageAction?(action: AgentMessageAction): Promise<unknown>;
+  /** Approve or reject a held message from a HUD card. */
+  messageAction?(action: HeldMessageAction): Promise<unknown>;
   sources?: Record<string, SourcePreferences>;
   draft?: {
     unsaved: boolean;

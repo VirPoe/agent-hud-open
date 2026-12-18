@@ -39,7 +39,7 @@ export function HeldMessagesCard({
     setBusy(`${message.id}:${action}`);
     setError(null);
     try {
-      await services.messageAction({ action, id: message.id });
+      await services.messageAction({ action, messageId: message.id });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -88,14 +88,15 @@ export function HeldMessagesCard({
       </div>
       {shown.map((message) => {
         const from = agentVendorName(message.from.agent);
-        const to = message.to
-          ? message.to.kind === "channel"
-            ? `#${message.to.value}`
-            : message.to.kind === "user"
+        const target = message.to?.[0];
+        const to = target
+          ? target.kind === "channel"
+            ? `#${target.value}`
+            : target.kind === "user"
               ? t("you", "你")
-              : message.to.kind === "broadcast"
+              : target.kind === "broadcast"
                 ? t("all agents", "全部智能体")
-                : agentVendorName(message.to.agent ?? message.to.value)
+                : agentVendorName(target.agent ?? target.value)
           : t("an agent", "某个智能体");
         const working = busy?.startsWith(message.id) ?? false;
         return (
@@ -124,7 +125,7 @@ export function HeldMessagesCard({
                 overflow: "hidden",
                 textOverflow: "ellipsis",
               }}
-              title={message.subject ?? message.text}
+              title={message.subject ?? message.text ?? undefined}
             >
               <strong style={{ fontWeight: 600 }}>{from}</strong>
               <span style={{ color: secondary }}> → {to} · </span>
