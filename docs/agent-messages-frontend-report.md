@@ -1,80 +1,84 @@
-# 跨 Agent 消息通道 · 前端契约对齐报告
+# 跨 Agent 消息通道 · 前端完整对接报告
 
 ## 1. 结论
 
-前端已按 Rust 实现报告第 6、7 节的真实契约对齐：
+消息中心已按最新 Rust 契约接完整，不再有禁用的人侧动作：
 
-- 本地 UI 只调用 `messages`（分页）和 `message_action`（`approve` / `reject` / `pause` / `resume`）。
-- 人侧发送、回复、已读回执没有本地方法，已改为**明确禁用**；不再调用 `message_send` / `message_reply` / `message_claim` / `message_ack`，也不在本地伪造消息或状态。
-- `messages` 使用真实 `{ items, nextCursor }` 响应，条目按 `to[]` 读取收件人及其状态，正文可为 `null`（已清除）。
-- 批准/拒绝使用真实载荷 `{ action, messageId, always? }`；暂停/恢复使用 `{ action: "pause" | "resume" }`。
-- HUD 待批准卡同样改为 `messageId`，只保留批准/拒绝。
+- 查询使用 `messages { limit, after, threadId?, heldOnly?, unreadOnly? }`，读取 `{ items, nextCursor, counts, permissions }`；分页参数为 `after`。
+- 人侧 `send`、`reply`、`read`/`ack`、`read_all`、`revoke_permission` 全部走真实 `message_action`；批准/拒绝/暂停/恢复保持不变。
+- HUD held 卡不再读取 `latest` 的正文，只显示发送方、收件人、收件人数与类型；正文只在 `messages?heldOnly` 的审批页读取。
+- 设置页接入 `agentMessages`、`agentMessagesBroadcast`、`agentMessagesPaused`、`agentMessageChannels`，并按 `hudTools` 做权限前置。
+- 协议类型由 Rust patch 提供；本交付 patch **不包含 `packages/protocol`**，避免重复添加类型。
 
-## 2. 对接点
+## 2. 真实载荷（Playwright 抓取）
 
-| 能力 | 使用方式 |
+| 操作 | 实际发送 |
 | --- | --- |
-| 收件箱 | `messages { limit: 50 }`，`nextCursor` 继续翻页 |
-| 线程详情 | `messages { threadId, limit: 50 }`，`nextCursor` 在详情内继续翻页 |
-| 待批准展示 | `to[].state === "held"`；快照 `latest` 没有 `to` 时回退到 `message.state` |
-| 批准 | `message_action { action:"approve", messageId }`，勾选总是允许时附 `always: true` |
-| 拒绝 | `message_action { action:"reject", messageId }` |
-| 暂停/恢复 | `message_action { action:"pause" }` / `{ action:"resume" }` |
-| 跳转来源会话 | 现有 `open_session` |
-| 复制正文 | 浏览器剪贴板 |
-| HUD 角标 | 快照 `agentMessages.byAgent` |
-| HUD 计数 | 快照 `agentMessages.unread` / `held` / `paused` |
+| 发送 | `{"action":"send","to":"agent:codex","text":"Sent as the person.","kind":"note","subject":"From UI"}` |
+| 回复 | `{"action":"reply","messageId":"m2","text":"Person reply.","subject":"Review the contract"}` |
+| 已读 | `{"action":"read","messageId":"m2"}` |
+| 全部已读 | `{"action":"read_all"}` |
+| 撤销 always-allow | `{"action":"revoke_permission","fromAgent":"claude","toAgent":"codex"}` |
+| 批准 | `{"action":"approve","messageId":"m1"}` |
+| 暂停 | `{"action":"pause"}` |
 
-协议类型与本轮 Rust patch 的 `packages/protocol` 保持一致：`AgentMessage`、`AgentMessageRecipient`（`to[]`）、`AgentMessagesSection`、`AppSettings.agentMessages*`。协议改动**不包含在前端 patch 中**，由 Rust patch 提供，避免重复添加类型。
+状态变化已验证：发送后新线程出现；回复后线程内出现 user 回复；已读后 `userUnread` 下降；`read_all` 后角标消失；撤销后 allow 列表减少；批准后 `held` 归零。
 
-## 3. 页面行为
+## 3. 前端改动
 
-- 收件箱：全部 / 未读 / 待批准筛选、搜索、方向键切换、加载更早消息。
-- 线程：完整正文、产物、约束、收件人状态、来源会话、复制；线程内可继续加载更早消息。
-- 批准/拒绝：仅 `mode === "live"` 可用；成功后在重新读取 `messages` 的同时请求一次 `refresh`，让快照角标更新。
-- 暂停开关：接真实 `message_action`；非 live 模式禁用。
-- 预览模式（浏览器、无引擎）：使用与真实字段一致的 typed fixture，明确标注“预览数据”；批准/拒绝/暂停均禁用并说明需要本地引擎。
-- 后端不可用/旧构建：降级为快照 `latest` 或显示“通道尚未就绪”，不抛错。
-- 中英文、深浅色、键盘可达、`aria-live` 状态均保留。
+- **数据层** [use-messages.ts](file:///workspace/agent-hud-open-m41l4wuk/src/packages/app/src/lib/use-messages.ts)
+  - `after` 分页（收件箱与线程详情各自维护 cursor）。
+  - 服务端筛选：`heldOnly` / `unreadOnly`；搜索仍为本地过滤。
+  - 使用响应中的 `counts` 与 `permissions`；预览 fixture 本地计算 counts。
+  - 人侧动作统一经过 `message_action`；`{refused:true,message}` 与原样错误都会显示为明确错误。
+  - 写成功后刷新页面数据并请求 `refresh`，让快照角标同步。
+- **消息页** [Messages.tsx](file:///workspace/agent-hud-open-m41l4wuk/src/packages/app/src/Messages.tsx)
+  - 新消息表单：`agent:` / `session:` 收件人、类型、主题、正文。
+  - 线程内回复：默认回原发送方，可按消息切换回复对象。
+  - 单条已读、全部已读、批准/拒绝、暂停、撤销 always-allow。
+  - 计数直接使用后端 `total` / `userUnread` / `held`。
+- **HUD** [HeldMessagesCard.tsx](file:///workspace/agent-hud-open-m41l4wuk/src/packages/hud/src/messages/HeldMessagesCard.tsx)
+  - 只显示 `from → to`、`+N` 与 kind，不读取 `subject/text`。
+  - 批准/拒绝使用 `{action, messageId}`。
+  - 快照 tab 角标改用 `agentMessages.userUnread`。
+- **设置页** [AgentMessagesSettings.tsx](file:///workspace/agent-hud-open-m41l4wuk/src/packages/app/src/settings/AgentMessagesSettings.tsx)
+  - 四个设置键；频道可增删、按逗号/空格拆分智能体并保存。
+  - `hudTools` 未开时总开关禁用并给出提示；总开关未开时广播、暂停、频道编辑禁用。
 
-## 4. 仍需后端补齐
+## 4. 验证
 
-1. **人侧回复**：设计稿要求“以 user 身份回复”。当前本地没有回复动作，Agent 侧 `message_reply` 的身份由 MCP `caller()` 注入，UI 不能调用。页面回复框已禁用。
-   - 需要：`message_action { action:"reply", replyTo, text, subject? }`（由宿主编排 `from=user`），或明确的产品级“用户回复”本地方法。
-2. **人侧已读/ack**：没有独立的本地读接口；`messages` 只展示收件行状态。批准 held 消息只会把收件行改为 `delivered`，不会清除未读。
-   - 需要：`message_action { action:"ack", messageId }`，或 `messages` 支持“打开即已读”的明确语义。
-3. **人侧发送**：`New message` 入口保留但禁用。若保留该入口，需要本地 `send` 动作或明确移除入口。
-4. **可撤销的总是允许**：后端支持 `revoke_permission { fromAgent, toAgent }`，但快照/列表没有对级策略条目，前端无法列出可撤销项。
-   - 需要：策略读取（例如快照 `messagePolicies` 或 `messages` 附带 pair policy）。
-5. **HUD 卡收件人**：快照 `latest[].to` 为 `null`，HUD 卡只能显示“某个智能体”。若要在卡上显示真实收件人，需要在 `latest` 里带 `to`，或让 HUD 卡额外读一页 `messages`。
-6. **筛选的服务端支持**：`messages` 没有 `unreadOnly` / `heldOnly`；当前筛选只覆盖已加载的分页。若待批准消息早于前 50 条，页面筛选可能为空，但快照 `held` 仍大于 0。
-   - 需要：`messages` 支持 `held`/`unread` 过滤，或提供 `held` 专用查询。
-7. **收件人级聚合**：快照 `unread` 是全量 delivered 收件行（含发给人的），页面筛选按已加载消息计算，两个数字语义不完全相同；如需严格一致，需要后端提供与筛选一致的计数。
+- `pnpm run test:ts`：**106 passed / 0 failed**
+- `pnpm run typecheck`：8 个 workspace 全通过
+- `pnpm run build`：通过
+- `check:platform`、`check:packages`、`check:test-paths`、Prettier、`git diff --check`：通过
+- Playwright：
+  - send / reply / read / read_all / revoke / approve / pause 载荷与状态变化均通过。
+  - 设置页 `set_setting` 实际载荷：
+    - `{"key":"agentMessagesBroadcast","value":true}`
+    - `{"key":"agentMessageChannels","value":{"repo":["claude","codex","cursor"]}}`
+  - `hudTools=false` 时广播开关不可点击，权限前置生效。
 
-## 5. 验证
+## 5. 仍需后端/产品确认
 
-- `pnpm run test:ts`：**106 passed / 0 failed**。
-- `pnpm run typecheck`：8 个 workspace 全通过。
-- `pnpm run build`：通过。
-- `check:platform`、`check:packages`、`check:test-paths`、Prettier、`git diff --check`：通过。
-- Playwright 真实载荷验证：
-  - 单击批准实际发送 `{"action":"approve","messageId":"m_1"}`。
-  - 单击暂停实际发送 `{"action":"pause"}`。
-  - `Send reply` 与 `New message` 均为 disabled。
-  - 无 page error。
-- 截图已更新：深色、浅色、英文、HUD 角标。
+1. 人侧 `send` 当前只支持 `agent:` / `session:`；如果产品希望人侧直接发频道/广播，需要后端放开目标类型。
+2. `message_action` 的 `read` / `read_all` / `revoke_permission` 返回体当前前端不使用；如需显示“清除了几条”可以约定返回字段。
+3. `permissions[]` 只用于 always-allow 列表；若要展示每对策略的更新时间或来源，UI 目前只显示 pair。
+4. HUD held 卡按要求不显示正文；如果希望卡片内预览，需要后端提供受控的摘要字段，而不是复用 `text/subject`。
+5. 浏览器预览的 HUD 面板会触发既有 `invoke` 报错（非本功能引入）；桌面端不受影响。
 
-## 6. 产物与运行
+## 6. 产物
 
-- Patch：`docs/agent-messages-frontend.patch`（前端 app/hud；协议由 Rust patch 提供）
+- Patch：`docs/agent-messages-frontend.patch`（不含 protocol）
 - 截图：
   - `docs/screenshots/agent-messages-dark.png`
   - `docs/screenshots/agent-messages-light.png`
   - `docs/screenshots/agent-messages-en.png`
+  - `docs/screenshots/agent-messages-settings.png`
+  - `docs/screenshots/agent-messages-hud-held.png`
   - `docs/screenshots/agent-messages-hud-badge.png`
+  - `docs/screenshots/agent-messages-live.png`（交互后状态）
 - Vite：`http://127.0.0.1:1420/?window=statistics&tab=messages`
-  - 浏览器内显示预览 fixture；真实数据需要本机 engine。
 
 ## 7. 未触碰
 
-未修改 Rust、`platform/src/os`、布局 schema、requests/transcript/usage；未修改约定的四处遗留问题（GeneralPane 保存、App.tsx 渲染期写 `chinesePages`、Statistics 模型筛选 `aria-label`、`appDraft` 的 `any`）。
+未修改 Rust、`platform/src/os`、布局 schema、requests/transcript/usage；未修改此前约定的四处遗留问题。

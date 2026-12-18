@@ -513,7 +513,7 @@ function AppContent({
         }).appearance
       : snapshot?.settings.appearance || "system";
   const chinese = snapshotLanguage(snapshot) === "zh";
-  const unreadMessages = snapshot?.agentMessages?.unread ?? 0;
+  const unreadMessages = snapshot?.agentMessages?.userUnread ?? 0;
   const theme =
     appearance === "system" ? (systemLight ? "light" : "dark") : appearance;
   useEffect(() => {

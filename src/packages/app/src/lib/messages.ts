@@ -38,17 +38,16 @@ export function messageHeld(message: AgentMessage) {
   return message.state === "held";
 }
 
-/** A delivered or queued recipient row the page has not read. A message the
- * person wrote is never unread here; `state` remains the fallback for a
- * snapshot line without recipients. */
+/** A delivered recipient row still waiting for the person to read it. Agent
+ * inbox rows do not count here; `read`/`read_all` only clear user rows. */
 export function messageUnread(message: AgentMessage) {
   if (message.from.agent === "user") return false;
   if (message.to?.length)
     return message.to.some(
       (recipient) =>
-        recipient.state === "delivered" || recipient.state === "queued",
+        recipient.kind === "user" && recipient.state === "delivered",
     );
-  return message.state === "delivered" || message.state === "queued";
+  return false;
 }
 
 /** The message's own text, cut for a row; the details keep the whole body. */
@@ -142,14 +141,19 @@ export function filterThreads(
 /** What the page's filter chips count: the loaded ledger's unmet rows. The
  * HUD's tab badge uses the snapshot's counts, which Core bounds independently
  * of the page size. */
+/** The counts a page reports. The preview fixture computes them locally; a
+ * live page takes Core's numbers, which are not bound by the page size. */
 export function messageCounts(messages: readonly AgentMessage[]) {
   let unread = 0;
+  let userUnread = 0;
   let held = 0;
   for (const message of messages) {
     if (messageHeld(message)) held += 1;
-    if (messageUnread(message)) unread += 1;
+    if (message.to?.some((recipient) => recipient.state === "delivered"))
+      unread += 1;
+    if (messageUnread(message)) userUnread += 1;
   }
-  return { unread, held };
+  return { held, unread, userUnread, total: messages.length };
 }
 
 /** A thread's messages with its freshly loaded detail merged in. Detail pages

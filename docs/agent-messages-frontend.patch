@@ -1,5 +1,5 @@
 diff --git a/src/packages/app/src/App.tsx b/src/packages/app/src/App.tsx
-index 13a3046..f4119f8 100644
+index 13a3046..54cbb5a 100644
 --- a/src/packages/app/src/App.tsx
 +++ b/src/packages/app/src/App.tsx
 @@ -74,6 +74,7 @@ export type {
@@ -25,7 +25,7 @@ index 13a3046..f4119f8 100644
          }).appearance
        : snapshot?.settings.appearance || "system";
    const chinese = snapshotLanguage(snapshot) === "zh";
-+  const unreadMessages = snapshot?.agentMessages?.unread ?? 0;
++  const unreadMessages = snapshot?.agentMessages?.userUnread ?? 0;
    const theme =
      appearance === "system" ? (systemLight ? "light" : "dark") : appearance;
    useEffect(() => {
@@ -76,10 +76,10 @@ index 13a3046..f4119f8 100644
            ) : (
 diff --git a/src/packages/app/src/Messages.tsx b/src/packages/app/src/Messages.tsx
 new file mode 100644
-index 0000000..b17c476
+index 0000000..fa4b6ad
 --- /dev/null
 +++ b/src/packages/app/src/Messages.tsx
-@@ -0,0 +1,1367 @@
+@@ -0,0 +1,1720 @@
 +import {
 +  useCallback,
 +  useEffect,
@@ -93,7 +93,9 @@ index 0000000..b17c476
 +} from "react";
 +import {
 +  Check,
++  CheckCheck,
 +  Clipboard,
++  CornerDownLeft,
 +  FileCode2,
 +  GitCommitHorizontal,
 +  Hash,
@@ -131,6 +133,7 @@ index 0000000..b17c476
 +  artifactSession,
 +  messageHeld,
 +  messagePreview,
++  messageUnread,
 +  type MessageFilter,
 +  type MessageThread,
 +} from "./lib/messages";
@@ -486,11 +489,15 @@ index 0000000..b17c476
 +  const [filter, setFilter] = useState<MessageFilter>("all");
 +  const [search, setSearch] = useState("");
 +  const [status, setStatus] = useState<string | null>(null);
++  const [compose, setCompose] = useState(false);
++  const [replyText, setReplyText] = useState("");
++  const [replyTo, setReplyTo] = useState<string | null>(null);
 +  const [channelOn, setChannelOn] = useState(
 +    snapshot.settings.agentMessages !== false,
 +  );
 +  const listRef = useRef<HTMLUListElement>(null);
 +  const threadRef = useRef<HTMLDivElement>(null);
++  const composerRef = useRef<HTMLTextAreaElement>(null);
 +  const messages = useMessages({ snapshot, active, filter, search, action });
 +  const { selected, selectedId, visibleThreads } = messages;
 +  const canAct = messages.mode === "live";
@@ -505,6 +512,12 @@ index 0000000..b17c476
 +    const timer = setTimeout(() => setStatus(null), 4000);
 +    return () => clearTimeout(timer);
 +  }, [status]);
++
++  useEffect(() => {
++    setReplyTo(null);
++    setReplyText("");
++    setCompose(false);
++  }, [selectedId]);
 +
 +  const scrollToEnd = useCallback(() => {
 +    const element = threadRef.current;
@@ -555,6 +568,44 @@ index 0000000..b17c476
 +    [action, t],
 +  );
 +
++  const target =
++    replyTo ??
++    selected?.messages.filter((message) => message.from.agent !== "user").at(-1)
++      ?.id ??
++    selected?.messages.at(-1)?.id ??
++    null;
++  const targetMessage = selected?.messages.find(
++    (message) => message.id === target,
++  );
++
++  const sendReply = useCallback(async () => {
++    if (!target || !replyText.trim() || !canAct) return;
++    const ok = await messages.reply(
++      target,
++      replyText.trim(),
++      targetMessage?.subject ?? undefined,
++    );
++    if (ok) {
++      setReplyText("");
++      setReplyTo(null);
++      setStatus(t("Reply sent", "回复已发送"));
++      requestAnimationFrame(scrollToEnd);
++    }
++  }, [messages, replyText, scrollToEnd, t, target, targetMessage, canAct]);
++
++  const readMessage = useCallback(
++    async (id: string) => {
++      const ok = await messages.read(id);
++      if (ok) setStatus(t("Marked read", "已标为已读"));
++    },
++    [messages, t],
++  );
++
++  const readAll = useCallback(async () => {
++    const ok = await messages.readAll();
++    if (ok) setStatus(t("All read", "全部已读"));
++  }, [messages, t]);
++
 +  const moveFocus = useCallback(
 +    (event: KeyboardEvent<HTMLButtonElement>, id: string) => {
 +      const list = listRef.current;
@@ -597,23 +648,25 @@ index 0000000..b17c476
 +          <TabsList>
 +            <TabsTrigger value="all">
 +              {t("All", "全部")}
-+              {messages.threads.length > 0 && (
++              {messages.counts.total > 0 && (
 +                <span className="messages-tab-count">
-+                  {messages.threads.length}
++                  {messages.counts.total}
 +                </span>
 +              )}
 +            </TabsTrigger>
 +            <TabsTrigger value="unread">
 +              {t("Unread", "未读")}
-+              {messages.unread > 0 && (
-+                <span className="messages-tab-count">{messages.unread}</span>
++              {messages.counts.userUnread > 0 && (
++                <span className="messages-tab-count">
++                  {messages.counts.userUnread}
++                </span>
 +              )}
 +            </TabsTrigger>
 +            <TabsTrigger value="held">
 +              {t("Held", "待批准")}
-+              {messages.held > 0 && (
++              {messages.counts.held > 0 && (
 +                <span className="messages-tab-count is-held">
-+                  {messages.held}
++                  {messages.counts.held}
 +                </span>
 +              )}
 +            </TabsTrigger>
@@ -667,15 +720,27 @@ index 0000000..b17c476
 +              aria-label={t("Pause the message channel", "暂停消息通道")}
 +            />
 +          </div>
++          {canAct && messages.counts.userUnread > 0 && (
++            <Button
++              variant="outline"
++              size="sm"
++              disabled={messages.acting === "read_all"}
++              onClick={() => void readAll()}
++            >
++              <CheckCheck size={12} aria-hidden="true" />
++              {t("Mark all read", "全部标为已读")}
++            </Button>
++          )}
 +          <Button
 +            variant="outline"
 +            size="sm"
 +            className="messages-new"
-+            disabled
-+            title={t(
-+              "Sending as the person needs a local send action; agents send through hud_message_send.",
-+              "以人的身份发送需要后端提供本地发送动作；智能体通过 hud_message_send 发送。",
-+            )}
++            disabled={!canAct}
++            onClick={() => {
++              setCompose(true);
++              setReplyTo(null);
++            }}
++            title={t("Write as the person", "以人的身份写一条消息")}
 +          >
 +            <MessageSquarePlus size={12} aria-hidden="true" />
 +            {t("New message", "新消息")}
@@ -860,19 +925,55 @@ index 0000000..b17c476
 +                </Button>
 +              </p>
 +            )}
-+            <p
-+              className="messages-backend-gap"
-+              role="note"
-+              title={t(
-+                "Person-side send, reply and read-ack are not in the local API yet.",
-+                "人侧发送、回复与已读回执尚未进入本地接口。",
-+              )}
-+            >
-+              {t(
-+                "Person send/reply/ack: not in the local API yet",
-+                "人侧发送/回复/已读：本地接口未提供",
-+              )}
-+            </p>
++            {messages.permissions.some(
++              (permission) => permission.policy === "allow",
++            ) && (
++              <details className="messages-permissions">
++                <summary>
++                  {t("Always allowed", "总是允许")}{" "}
++                  {
++                    messages.permissions.filter(
++                      (permission) => permission.policy === "allow",
++                    ).length
++                  }
++                </summary>
++                <ul>
++                  {messages.permissions
++                    .filter((permission) => permission.policy === "allow")
++                    .map((permission) => {
++                      const key = `revoke:${permission.fromAgent}:${permission.toAgent}`;
++                      return (
++                        <li key={key}>
++                          <span>
++                            {agentVendorName(permission.fromAgent)} →{" "}
++                            {agentVendorName(permission.toAgent)}
++                          </span>
++                          <button
++                            type="button"
++                            className="messages-permission-revoke"
++                            disabled={!canAct || messages.acting === key}
++                            onClick={() => {
++                              void messages
++                                .revokePermission(
++                                  permission.fromAgent,
++                                  permission.toAgent,
++                                )
++                                .then((ok) => {
++                                  if (ok)
++                                    setStatus(
++                                      t("Permission revoked", "已撤销允许"),
++                                    );
++                                });
++                            }}
++                          >
++                            {t("Revoke", "撤销")}
++                          </button>
++                        </li>
++                      );
++                    })}
++                </ul>
++              </details>
++            )}
 +            {snapshot.settings.agentMessages !== undefined && (
 +              <label className="messages-channel-toggle">
 +                <span>
@@ -904,7 +1005,25 @@ index 0000000..b17c476
 +          role="region"
 +          aria-label={t("Message detail", "消息详情")}
 +        >
-+          {!selected ? (
++          {compose ? (
++            <Composer
++              zh={zh}
++              theme={theme}
++              busy={messages.acting === "send"}
++              error={messages.actionError}
++              onCancel={() => {
++                setCompose(false);
++                messages.clearActionError();
++              }}
++              onSend={async (draft) => {
++                const ok = await messages.send(draft);
++                if (ok) {
++                  setCompose(false);
++                  setStatus(t("Message sent", "消息已发送"));
++                }
++              }}
++            />
++          ) : !selected ? (
 +            <div className="messages-empty-detail">
 +              <MailOpen size={26} color={theme.tertiary} aria-hidden="true" />
 +              <strong>
@@ -917,10 +1036,19 @@ index 0000000..b17c476
 +              </strong>
 +              <span style={{ color: theme.secondary }}>
 +                {t(
-+                  "Messages from other agents wait here until you approve them.",
-+                  "其他智能体发来的消息会停在这里，等你批准。",
++                  "Messages from other agents wait here until you read or approve them.",
++                  "其他智能体发来的消息会停在这里，等你阅读或批准。",
 +                )}
 +              </span>
++              {canAct && (
++                <Button
++                  variant="outline"
++                  size="sm"
++                  onClick={() => setCompose(true)}
++                >
++                  {t("Write a message", "写一条消息")}
++                </Button>
++              )}
 +            </div>
 +          ) : (
 +            <ThreadView
@@ -931,12 +1059,24 @@ index 0000000..b17c476
 +              light={light}
 +              busy={messages.acting}
 +              canAct={canAct}
++              target={targetMessage ?? null}
++              replyText={replyText}
++              onReplyText={setReplyText}
++              composerRef={composerRef}
 +              detailLoading={messages.detailLoading}
 +              detailError={messages.detailError}
 +              detailHasMore={messages.detailHasMore}
 +              loadingMore={messages.loadingMore}
 +              scrollRef={threadRef}
 +              onLoadMore={messages.loadMoreThread}
++              onReplyTo={(id) => {
++                setReplyTo(id);
++                setReplyText("");
++                requestAnimationFrame(() => composerRef.current?.focus());
++              }}
++              onCancelReplyTo={() => setReplyTo(null)}
++              onSendReply={sendReply}
++              onRead={(id) => void readMessage(id)}
 +              onCopy={copy}
 +              onOpenSession={openSession}
 +              onApprove={(id, always) => {
@@ -982,11 +1122,19 @@ index 0000000..b17c476
 +  busy,
 +  detailLoading,
 +  canAct,
++  target,
++  replyText,
++  onReplyText,
++  composerRef,
 +  detailError,
 +  detailHasMore,
 +  loadingMore,
 +  scrollRef,
 +  onLoadMore,
++  onReplyTo,
++  onCancelReplyTo,
++  onSendReply,
++  onRead,
 +  onCopy,
 +  onOpenSession,
 +  onApprove,
@@ -999,12 +1147,20 @@ index 0000000..b17c476
 +  light: boolean;
 +  busy: string | null;
 +  canAct: boolean;
++  target: AgentMessage | null;
++  replyText: string;
++  onReplyText: (value: string) => void;
++  composerRef: RefObject<HTMLTextAreaElement | null>;
 +  detailLoading: boolean;
 +  detailError: string | null;
 +  detailHasMore: boolean;
 +  loadingMore: boolean;
 +  scrollRef: RefObject<HTMLDivElement | null>;
 +  onLoadMore: () => void;
++  onReplyTo: (id: string) => void;
++  onCancelReplyTo: () => void;
++  onSendReply: () => void;
++  onRead: (id: string) => void;
 +  onCopy: (text: string) => void;
 +  onOpenSession: (id: string) => void;
 +  onApprove: (id: string, always: boolean) => void;
@@ -1013,6 +1169,13 @@ index 0000000..b17c476
 +  const t = (en: string, cn: string) => (zh ? cn : en);
 +  const first = thread.messages[0];
 +  const last = thread.messages.at(-1);
++  const replyTarget = target ?? last ?? null;
++  const canReply = Boolean(
++    canAct &&
++    replyTarget &&
++    replyTarget.state !== "expired" &&
++    replyTarget.state !== "rejected",
++  );
 +  const replyBy = last?.replyBy ? exactTime(last.replyBy, zh) : null;
 +  const expires = last?.expiresAt ? exactTime(last.expiresAt, zh) : null;
 +
@@ -1144,6 +1307,9 @@ index 0000000..b17c476
 +            light={light}
 +            busy={Boolean(busy)}
 +            canAct={canAct}
++            isReplyTarget={message.id === replyTarget?.id}
++            onReplyTo={onReplyTo}
++            onRead={onRead}
 +            onCopy={onCopy}
 +            onOpenSession={onOpenSession}
 +            onApprove={onApprove}
@@ -1153,41 +1319,71 @@ index 0000000..b17c476
 +      </div>
 +
 +      <div
-+        className="messages-composer messages-composer-disabled"
-+        aria-disabled="true"
++        className="messages-composer"
 +        style={{ borderTop: `1px solid ${theme.divider}` }}
 +      >
++        {replyTarget && (
++          <div className="messages-reply-to" style={{ color: theme.secondary }}>
++            <CornerDownLeft size={11} aria-hidden="true" />
++            <span>
++              {t("Reply to ", "回复 ")}
++              <strong style={{ color: theme.text }}>
++                {participantLine(replyTarget.from, zh)}
++              </strong>
++            </span>
++            <span style={{ flex: 1 }} />
++            <button
++              type="button"
++              className="messages-icon-button"
++              aria-label={t("Clear reply target", "清除回复对象")}
++              onClick={onCancelReplyTo}
++              style={{ color: theme.secondary }}
++            >
++              <X size={10} aria-hidden="true" />
++            </button>
++          </div>
++        )}
 +        <textarea
-+          disabled
-+          rows={2}
++          ref={composerRef}
++          value={replyText}
++          disabled={!canReply || busy === "reply"}
++          onChange={(event) => onReplyText(event.target.value)}
++          onKeyDown={(event) => {
++            if (
++              event.key === "Enter" &&
++              (event.metaKey || event.ctrlKey) &&
++              !event.nativeEvent.isComposing
++            ) {
++              event.preventDefault();
++              onSendReply();
++            } else if (event.key === "Escape") {
++              event.preventDefault();
++              onReplyText("");
++            }
++          }}
 +          aria-label={t("Reply as yourself", "以你的身份回复")}
-+          placeholder={t(
-+            "Person-side reply is not available yet.",
-+            "人侧回复尚未提供。",
-+          )}
++          placeholder={
++            canReply
++              ? t("Reply as yourself. ⌘↵ sends.", "以你的身份回复，⌘↵ 发送。")
++              : t("This thread is closed.", "这个线程已关闭。")
++          }
 +          style={{
 +            border: `1px solid ${theme.border}`,
 +            background: theme.light ? "#fff" : "#1c1c1e",
-+            color: theme.tertiary,
-+            cursor: "not-allowed",
++            color: theme.text,
 +          }}
 +        />
 +        <div className="messages-composer-actions">
 +          <span style={{ color: theme.tertiary }}>
 +            {t(
-+              "Agents can reply through hud_message_reply; the local API does not expose a person-side reply, so this box is read-only.",
-+              "智能体可通过 hud_message_reply 回复；本地接口不提供人侧回复，因此此框为只读。",
++              "The reply goes to this message's original sender, in its thread; it never enters a transcript.",
++              "回复发给这条消息的原始发送方，留在本线程，不会写入 transcript。",
 +            )}
 +          </span>
 +          <Button
 +            size="sm"
-+            variant="outline"
-+            disabled
-+            style={{ opacity: 0.55 }}
-+            title={t(
-+              "Needs a local person-side reply action",
-+              "需要后端提供本地人侧回复动作",
-+            )}
++            disabled={!canReply || !replyText.trim() || busy === "reply"}
++            onClick={onSendReply}
 +          >
 +            {t("Send reply", "发送回复")}
 +          </Button>
@@ -1205,6 +1401,9 @@ index 0000000..b17c476
 +  light,
 +  busy,
 +  canAct,
++  isReplyTarget,
++  onReplyTo,
++  onRead,
 +  onCopy,
 +  onOpenSession,
 +  onApprove,
@@ -1217,6 +1416,9 @@ index 0000000..b17c476
 +  light: boolean;
 +  busy: boolean;
 +  canAct: boolean;
++  isReplyTarget: boolean;
++  onReplyTo: (id: string) => void;
++  onRead: (id: string) => void;
 +  onCopy: (text: string) => void;
 +  onOpenSession: (id: string) => void;
 +  onApprove: (id: string, always: boolean) => void;
@@ -1224,15 +1426,16 @@ index 0000000..b17c476
 +}) {
 +  const t = (en: string, cn: string) => (zh ? cn : en);
 +  const user = message.from.agent === "user";
++  const unread = messageUnread(message);
 +  return (
 +    <article
-+      className={`messages-bubble${user ? " is-user" : ""}`}
++      className={`messages-bubble${user ? " is-user" : ""}${isReplyTarget ? " is-target" : ""}`}
 +      aria-label={t(
 +        `Message from ${agentLabel(message.from, zh)}`,
 +        `来自 ${agentLabel(message.from, zh)} 的消息`,
 +      )}
 +      style={{
-+        border: `1px solid ${theme.border}`,
++        border: `1px solid ${isReplyTarget ? `${theme.action}66` : theme.border}`,
 +        background: theme.light ? "#fff" : "rgba(255,255,255,.05)",
 +      }}
 +    >
@@ -1355,6 +1558,29 @@ index 0000000..b17c476
 +      )}
 +
 +      <footer className="messages-bubble-actions">
++        {unread && (
++          <Button
++            variant="outline"
++            size="sm"
++            disabled={!canAct || busy}
++            onClick={() => onRead(message.id)}
++          >
++            <Check size={11} aria-hidden="true" />
++            {t("Mark read", "标为已读")}
++          </Button>
++        )}
++        {!user &&
++          message.state !== "expired" &&
++          message.state !== "rejected" && (
++            <Button
++              variant="ghost"
++              size="sm"
++              disabled={!canAct || busy}
++              onClick={() => onReplyTo(message.id)}
++            >
++              {t("Reply", "回复")}
++            </Button>
++          )}
 +        <Button
 +          variant="ghost"
 +          size="sm"
@@ -1445,6 +1671,133 @@ index 0000000..b17c476
 +      <Icon size={11} aria-hidden="true" />
 +      <span>{label}</span>
 +    </button>
++  );
++}
++
++function Composer({
++  zh,
++  theme,
++  busy,
++  error,
++  onCancel,
++  onSend,
++}: {
++  zh: boolean;
++  theme: Theme;
++  busy: boolean;
++  error: string | null;
++  onCancel: () => void;
++  onSend: (draft: {
++    to: string;
++    kind: AgentMessageKind;
++    text: string;
++    subject?: string;
++  }) => void;
++}) {
++  const t = (en: string, cn: string) => (zh ? cn : en);
++  const [to, setTo] = useState("agent:codex");
++  const [kind, setKind] = useState<AgentMessageKind>("note");
++  const [subject, setSubject] = useState("");
++  const [text, setText] = useState("");
++  const valid =
++    (to.startsWith("agent:") || to.startsWith("session:")) &&
++    text.trim().length > 0;
++  return (
++    <form
++      className="messages-compose"
++      onSubmit={(event) => {
++        event.preventDefault();
++        if (!valid) return;
++        onSend({
++          to: to.trim(),
++          kind,
++          text: text.trim(),
++          ...(subject.trim() ? { subject: subject.trim() } : {}),
++        });
++      }}
++    >
++      <h2>{t("New message", "新消息")}</h2>
++      <p style={{ color: theme.secondary }}>
++        {t(
++          "Sent as you, directly to one agent or one session. It never enters a transcript.",
++          "以你的身份直接发给一个智能体或会话，不会写入 transcript。",
++        )}
++      </p>
++      <label className="messages-field">
++        <span>{t("To", "收件人")}</span>
++        <Input
++          value={to}
++          onChange={(event) => setTo(event.target.value)}
++          spellCheck={false}
++          autoComplete="off"
++          placeholder={t(
++            "agent:codex or session:claude/<id>",
++            "agent:codex 或 session:claude/<id>",
++          )}
++          aria-label={t("Recipient", "收件人")}
++        />
++      </label>
++      <label className="messages-field">
++        <span>{t("Kind", "类型")}</span>
++        <select
++          value={kind}
++          onChange={(event) => setKind(event.target.value as AgentMessageKind)}
++          aria-label={t("Message kind", "消息类型")}
++          style={{
++            height: 28,
++            borderRadius: 6,
++            border: `1px solid ${theme.border}`,
++            background: theme.light ? "#fff" : "#1c1c1e",
++            color: theme.text,
++            fontSize: 12,
++            padding: "0 8px",
++          }}
++        >
++          {(Object.keys(kindNames) as AgentMessageKind[])
++            .filter((value) => value !== "reply")
++            .map((value) => (
++              <option key={value} value={value}>
++                {kindNames[value][zh ? 1 : 0]}
++              </option>
++            ))}
++        </select>
++      </label>
++      <label className="messages-field">
++        <span>{t("Subject", "主题")}</span>
++        <Input
++          value={subject}
++          onChange={(event) => setSubject(event.target.value)}
++          aria-label={t("Subject", "主题")}
++        />
++      </label>
++      <label className="messages-field">
++        <span>{t("Message", "正文")}</span>
++        <textarea
++          value={text}
++          onChange={(event) => setText(event.target.value)}
++          aria-label={t("Message body", "消息正文")}
++          rows={6}
++          style={{
++            border: `1px solid ${theme.border}`,
++            background: theme.light ? "#fff" : "#1c1c1e",
++            color: theme.text,
++          }}
++        />
++      </label>
++      {error && (
++        <p role="alert" style={{ color: red(theme), fontSize: 11 }}>
++          {error}
++        </p>
++      )}
++      <div className="messages-compose-actions">
++        <Button type="button" variant="outline" size="sm" onClick={onCancel}>
++          {t("Cancel", "取消")}
++        </Button>
++        <Button type="submit" size="sm" disabled={!valid || busy}>
++          {t("Send", "发送")}
++        </Button>
++      </div>
++    </form>
 +  );
 +}
 diff --git a/src/packages/app/src/lib/messages-fixture.ts b/src/packages/app/src/lib/messages-fixture.ts
@@ -1659,10 +2012,10 @@ index 0000000..599be48
 +}
 diff --git a/src/packages/app/src/lib/messages.ts b/src/packages/app/src/lib/messages.ts
 new file mode 100644
-index 0000000..65ca5d7
+index 0000000..c09fb23
 --- /dev/null
 +++ b/src/packages/app/src/lib/messages.ts
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,175 @@
 +/* The message ledger as the interface reads it: inbox threads, the actions a
 + * message offers, and the recipient states behind them. The rules live in Core
 + * (`core/src/messages`); nothing here decides delivery, policy or expiry — it
@@ -1703,17 +2056,16 @@ index 0000000..65ca5d7
 +  return message.state === "held";
 +}
 +
-+/** A delivered or queued recipient row the page has not read. A message the
-+ * person wrote is never unread here; `state` remains the fallback for a
-+ * snapshot line without recipients. */
++/** A delivered recipient row still waiting for the person to read it. Agent
++ * inbox rows do not count here; `read`/`read_all` only clear user rows. */
 +export function messageUnread(message: AgentMessage) {
 +  if (message.from.agent === "user") return false;
 +  if (message.to?.length)
 +    return message.to.some(
 +      (recipient) =>
-+        recipient.state === "delivered" || recipient.state === "queued",
++        recipient.kind === "user" && recipient.state === "delivered",
 +    );
-+  return message.state === "delivered" || message.state === "queued";
++  return false;
 +}
 +
 +/** The message's own text, cut for a row; the details keep the whole body. */
@@ -1807,14 +2159,19 @@ index 0000000..65ca5d7
 +/** What the page's filter chips count: the loaded ledger's unmet rows. The
 + * HUD's tab badge uses the snapshot's counts, which Core bounds independently
 + * of the page size. */
++/** The counts a page reports. The preview fixture computes them locally; a
++ * live page takes Core's numbers, which are not bound by the page size. */
 +export function messageCounts(messages: readonly AgentMessage[]) {
 +  let unread = 0;
++  let userUnread = 0;
 +  let held = 0;
 +  for (const message of messages) {
 +    if (messageHeld(message)) held += 1;
-+    if (messageUnread(message)) unread += 1;
++    if (message.to?.some((recipient) => recipient.state === "delivered"))
++      unread += 1;
++    if (messageUnread(message)) userUnread += 1;
 +  }
-+  return { unread, held };
++  return { held, unread, userUnread, total: messages.length };
 +}
 +
 +/** A thread's messages with its freshly loaded detail merged in. Detail pages
@@ -1836,18 +2193,25 @@ index 0000000..65ca5d7
 +}
 diff --git a/src/packages/app/src/lib/use-messages.ts b/src/packages/app/src/lib/use-messages.ts
 new file mode 100644
-index 0000000..df1c21e
+index 0000000..d003bc7
 --- /dev/null
 +++ b/src/packages/app/src/lib/use-messages.ts
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,478 @@
 +/* The one place the Messages page reads the message ledger. Core's snapshot
-+ * carries the counts; the page and each thread arrive from the local
-+ * `messages` method, the same channel every other page uses. A preview build
-+ * (no Tauri, no engine) falls back to the typed fixture; a running app without
-+ * the method shows what the snapshot has and says so. */
++ * carries the marks; the page, a thread, its counts and the always-allow list
++ * arrive from the local `messages` method. A preview build (no Tauri, no
++ * engine) falls back to the typed fixture; a running app without the method
++ * shows what the snapshot has and says so. */
 +import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 +import { isTauri } from "@tauri-apps/api/core";
-+import type { AgentMessage, NativeMethod, Snapshot } from "./types";
++import type {
++  AgentMessage,
++  AgentMessageCounts,
++  AgentMessagePage,
++  AgentMessagePermission,
++  NativeMethod,
++  Snapshot,
++} from "./types";
 +import {
 +  filterThreads,
 +  mergeThreadMessages,
@@ -1863,19 +2227,22 @@ index 0000000..df1c21e
 +  params?: Record<string, unknown>,
 +) => Promise<unknown>;
 +
-+/** The local `messages` page. Core promises these two fields and clamps the
-+ * page to 50 rows. */
-+interface MessagePage {
-+  items: AgentMessage[];
-+  nextCursor: string | null;
-+}
-+
-+/** The local `message_action` payloads. The Agent-side actions (send, reply,
-+ * ack, claim) are deliberately absent: the person's UI must not impersonate a
-+ * caller. */
-+type MessageAction =
++/** The payloads `message_action` accepts. The Agent-side methods (send as an
++ * agent, claim, ack as an agent) stay on the MCP channel and are not here. */
++export type MessageAction =
 +  | { action: "approve"; messageId: string; always?: boolean }
 +  | { action: "reject"; messageId: string }
++  | { action: "read" | "ack"; messageId: string }
++  | { action: "read_all" }
++  | {
++      action: "send";
++      to: string;
++      text: string;
++      kind?: AgentMessage["kind"];
++      subject?: string;
++    }
++  | { action: "reply"; messageId: string; text: string; subject?: string }
++  | { action: "revoke_permission"; fromAgent: string; toAgent: string }
 +  | { action: "pause" | "resume" };
 +
 +export type MessagesMode = "live" | "preview" | "degraded" | "unavailable";
@@ -1889,17 +2256,34 @@ index 0000000..df1c21e
 +  refreshing: boolean;
 +  loadingMore: boolean;
 +  threads: MessageThread[];
-+  unread: number;
-+  held: number;
++  counts: AgentMessageCounts;
++  permissions: AgentMessagePermission[];
 +  paused: boolean;
 +  selectedId: string | null;
 +  select: (id: string) => void;
 +  visibleThreads: MessageThread[];
 +  selected: MessageThread | null;
-+  /** Only the local methods Core promises: approve, reject, pause, resume. */
++  /** Send as the person; Core writes `from=user` and delivers immediately. */
++  send: (draft: {
++    to: string;
++    text: string;
++    kind?: AgentMessage["kind"];
++    subject?: string;
++  }) => Promise<boolean>;
++  /** Reply to the message's original sender, in its thread. */
++  reply: (
++    messageId: string,
++    text: string,
++    subject?: string,
++  ) => Promise<boolean>;
++  /** Clear one message's user-side unread row. */
++  read: (messageId: string) => Promise<boolean>;
++  /** Clear every user-side unread row; returns how many changed. */
++  readAll: () => Promise<boolean>;
 +  approve: (messageId: string, always?: boolean) => Promise<boolean>;
 +  reject: (messageId: string) => Promise<boolean>;
 +  setPaused: (paused: boolean) => Promise<boolean>;
++  revokePermission: (fromAgent: string, toAgent: string) => Promise<boolean>;
 +  acting: string | null;
 +  actionError: string | null;
 +  clearActionError: () => void;
@@ -1916,17 +2300,41 @@ index 0000000..df1c21e
 +const messageOf = (failure: unknown) =>
 +  failure instanceof Error ? failure.message : String(failure);
 +
-+function pageOf(value: unknown): MessagePage {
-+  const result = value as MessagePage;
++const zeroCounts = (): AgentMessageCounts => ({
++  held: 0,
++  unread: 0,
++  userUnread: 0,
++  total: 0,
++});
++
++function pageOf(value: unknown): AgentMessagePage {
++  const result = value as AgentMessagePage;
 +  if (
 +    !result ||
 +    !Array.isArray(result.items) ||
 +    (result.nextCursor !== null &&
 +      result.nextCursor !== undefined &&
-+      typeof result.nextCursor !== "string")
++      typeof result.nextCursor !== "string") ||
++    !result.counts ||
++    typeof result.counts.userUnread !== "number" ||
++    !Array.isArray(result.permissions)
 +  )
 +    throw new Error("The runtime returned an unsupported messages response.");
-+  return { items: result.items, nextCursor: result.nextCursor ?? null };
++  return {
++    items: result.items,
++    nextCursor: result.nextCursor ?? null,
++    counts: result.counts,
++    permissions: result.permissions,
++  };
++}
++
++function refusedMessage(value: unknown) {
++  if (!value || typeof value !== "object") return null;
++  const result = value as Record<string, unknown>;
++  if (result.refused !== true) return null;
++  return typeof result.message === "string"
++    ? result.message
++    : "The message was refused.";
 +}
 +
 +export function useMessages({
@@ -1949,6 +2357,8 @@ index 0000000..df1c21e
 +  const revision = snapshot.agentMessages?.revision ?? 0;
 +  const [items, setItems] = useState<AgentMessage[]>([]);
 +  const [nextCursor, setNextCursor] = useState<string | null>(null);
++  const [counts, setCounts] = useState<AgentMessageCounts>(zeroCounts);
++  const [permissions, setPermissions] = useState<AgentMessagePermission[]>([]);
 +  const [mode, setMode] = useState<MessagesMode>("live");
 +  const [notice, setNotice] = useState<string | null>(null);
 +  const [error, setError] = useState<string | null>(null);
@@ -1972,10 +2382,14 @@ index 0000000..df1c21e
 +
 +  const fallbackTo = useCallback((failure: unknown) => {
 +    const preview = !isTauri();
-+    const latest = snapshotRef.current.agentMessages?.latest ?? [];
++    const section = snapshotRef.current.agentMessages;
++    const latest = section?.latest ?? [];
 +    if (preview) {
-+      setItems(messageFixture());
++      const fixture = messageFixture();
++      setItems(fixture);
 +      setNextCursor(null);
++      setCounts(messageCounts(fixture));
++      setPermissions([]);
 +      setMode("preview");
 +      setNotice("preview");
 +      setError(null);
@@ -1984,6 +2398,13 @@ index 0000000..df1c21e
 +    if (latest.length) {
 +      setItems(latest);
 +      setNextCursor(null);
++      setCounts({
++        held: section?.held ?? 0,
++        unread: section?.unread ?? 0,
++        userUnread: section?.userUnread ?? 0,
++        total: latest.length,
++      });
++      setPermissions([]);
 +      setMode("degraded");
 +      setNotice("degraded");
 +      setError(messageOf(failure));
@@ -1991,6 +2412,8 @@ index 0000000..df1c21e
 +    }
 +    setItems([]);
 +    setNextCursor(null);
++    setCounts(zeroCounts());
++    setPermissions([]);
 +    setMode("unavailable");
 +    setNotice("unavailable");
 +    setError(messageOf(failure));
@@ -2004,13 +2427,19 @@ index 0000000..df1c21e
 +    else setLoading(true);
 +    setError(null);
 +    void actionRef
-+      .current("messages", { limit: 50 })
++      .current("messages", {
++        limit: 50,
++        ...(filter === "held" ? { heldOnly: true } : {}),
++        ...(filter === "unread" ? { unreadOnly: true } : {}),
++      })
 +      .then(pageOf)
 +      .then((result) => {
 +        if (sequence.current !== id) return;
 +        loaded.current = true;
 +        setItems(result.items);
 +        setNextCursor(result.nextCursor);
++        setCounts(result.counts);
++        setPermissions(result.permissions);
 +        setMode("live");
 +        setNotice(null);
 +        setError(null);
@@ -2027,15 +2456,15 @@ index 0000000..df1c21e
 +    return () => {
 +      sequence.current += 1;
 +    };
-+    // `fallbackTo` reads the snapshot's newest messages, which the revision covers.
-+  }, [active, revision, refreshKey, fallbackTo]);
++    // `fallbackTo` reads the snapshot's section, which the revision covers.
++  }, [active, revision, filter, refreshKey, fallbackTo]);
 +
 +  useEffect(() => {
 +    setPausedState(snapshot.agentMessages?.paused ?? false);
 +  }, [snapshot.agentMessages?.paused]);
 +
-+  // A thread opens with its own read: the inbox page may be one page of many,
-+  // and a thread's older messages need not sit on it.
++  // A thread opens with its own read: the filtered inbox page may not contain
++  // the thread's older messages.
 +  useEffect(() => {
 +    if (!active || mode !== "live" || !selectedId) return;
 +    const key = `${selectedId}:${revision}:${refreshKey}`;
@@ -2053,6 +2482,8 @@ index 0000000..df1c21e
 +        setItems((previous) =>
 +          mergeThreadMessages(previous, selectedId, result.items),
 +        );
++        setCounts(result.counts);
++        setPermissions(result.permissions);
 +        setDetailCursor(result.nextCursor);
 +      })
 +      .catch((failure: unknown) => {
@@ -2075,7 +2506,6 @@ index 0000000..df1c21e
 +    () => threads.find((thread) => thread.id === selectedId) ?? null,
 +    [threads, selectedId],
 +  );
-+  const counts = useMemo(() => messageCounts(items), [items]);
 +
 +  useEffect(() => {
 +    if (selectedId && threads.some((thread) => thread.id === selectedId))
@@ -2084,14 +2514,17 @@ index 0000000..df1c21e
 +    if (next !== selectedId) setSelectedId(next);
 +  }, [threads, visibleThreads, selectedId]);
 +
-+  const select = useCallback((id: string) => setSelectedId(id), []);
++  const select = useCallback((id: string) => {
++    setSelectedId(id);
++    setDetailCursor(null);
++  }, []);
 +
 +  const run = useCallback(
 +    async (payload: MessageAction, key: string) => {
 +      if (mode !== "live") {
 +        setActionError(
 +          mode === "preview"
-+            ? "Preview: approval and pause need the local engine."
++            ? "Preview: message actions need the local engine."
 +            : "The local message actions are not available in this build.",
 +        );
 +        return false;
@@ -2099,15 +2532,20 @@ index 0000000..df1c21e
 +      setActing(key);
 +      setActionError(null);
 +      try {
-+        await actionRef.current(
++        const result = await actionRef.current(
 +          "message_action",
 +          payload as unknown as Record<string, unknown>,
 +        );
++        const refused = refusedMessage(result);
++        if (refused) {
++          setActionError(refused);
++          return false;
++        }
 +        if (payload.action === "pause" || payload.action === "resume")
 +          setPausedState(payload.action === "pause");
 +        setRefreshKey((value) => value + 1);
-+        // The counts are the snapshot's; a successful action bumps Core's
-+        // revision, and this refresh asks for it without inventing a state.
++        // Counts are the snapshot's; a write bumps Core's revision, and this
++        // asks for it without inventing a local state.
 +        void actionRef.current("refresh").catch(() => {});
 +        return true;
 +      } catch (failure) {
@@ -2125,7 +2563,12 @@ index 0000000..df1c21e
 +    const id = sequence.current;
 +    setLoadingMore(true);
 +    void actionRef
-+      .current("messages", { limit: 50, cursor: nextCursor })
++      .current("messages", {
++        limit: 50,
++        after: nextCursor,
++        ...(filter === "held" ? { heldOnly: true } : {}),
++        ...(filter === "unread" ? { unreadOnly: true } : {}),
++      })
 +      .then(pageOf)
 +      .then((result) => {
 +        if (sequence.current !== id) return;
@@ -2137,12 +2580,14 @@ index 0000000..df1c21e
 +          ];
 +        });
 +        setNextCursor(result.nextCursor);
++        setCounts(result.counts);
++        setPermissions(result.permissions);
 +      })
 +      .catch((failure: unknown) => {
 +        if (sequence.current === id) setError(messageOf(failure));
 +      })
 +      .finally(() => setLoadingMore(false));
-+  }, [nextCursor, loadingMore]);
++  }, [nextCursor, loadingMore, filter]);
 +
 +  const loadMoreThread = useCallback(() => {
 +    if (!selectedId || !detailCursor || detailLoadingMore) return;
@@ -2152,11 +2597,13 @@ index 0000000..df1c21e
 +      .current("messages", {
 +        threadId: id,
 +        limit: 50,
-+        cursor: detailCursor,
++        after: detailCursor,
 +      })
 +      .then(pageOf)
 +      .then((result) => {
 +        setItems((previous) => mergeThreadMessages(previous, id, result.items));
++        setCounts(result.counts);
++        setPermissions(result.permissions);
 +        setDetailCursor(result.nextCursor);
 +      })
 +      .catch((failure: unknown) => setDetailError(messageOf(failure)))
@@ -2171,13 +2618,37 @@ index 0000000..df1c21e
 +    refreshing,
 +    loadingMore,
 +    threads,
-+    unread: counts.unread,
-+    held: counts.held,
++    counts,
++    permissions,
 +    paused,
 +    selectedId,
 +    select,
 +    visibleThreads,
 +    selected,
++    send: (draft) =>
++      run(
++        {
++          action: "send",
++          to: draft.to,
++          text: draft.text,
++          ...(draft.kind ? { kind: draft.kind } : {}),
++          ...(draft.subject ? { subject: draft.subject } : {}),
++        },
++        "send",
++      ),
++    reply: (messageId, text, subject) =>
++      run(
++        {
++          action: "reply",
++          messageId,
++          text,
++          ...(subject ? { subject } : {}),
++        },
++        `reply:${messageId}`,
++      ),
++    read: (messageId) =>
++      run({ action: "read", messageId }, `read:${messageId}`),
++    readAll: () => run({ action: "read_all" }, "read_all"),
 +    approve: (messageId, always) =>
 +      run(
 +        { action: "approve", messageId, ...(always ? { always: true } : {}) },
@@ -2187,6 +2658,11 @@ index 0000000..df1c21e
 +      run({ action: "reject", messageId }, `reject:${messageId}`),
 +    setPaused: (next) =>
 +      run({ action: next ? "pause" : "resume" }, next ? "pause" : "resume"),
++    revokePermission: (fromAgent, toAgent) =>
++      run(
++        { action: "revoke_permission", fromAgent, toAgent },
++        `revoke:${fromAgent}:${toAgent}`,
++      ),
 +    acting,
 +    actionError,
 +    clearActionError: () => setActionError(null),
@@ -2199,11 +2675,260 @@ index 0000000..df1c21e
 +    detailHasMore: Boolean(detailCursor) || detailLoadingMore,
 +  };
 +}
+diff --git a/src/packages/app/src/settings/AgentMessagesSettings.tsx b/src/packages/app/src/settings/AgentMessagesSettings.tsx
+new file mode 100644
+index 0000000..b9ac010
+--- /dev/null
++++ b/src/packages/app/src/settings/AgentMessagesSettings.tsx
+@@ -0,0 +1,223 @@
++/* Settings → Agent plugins: the cross-Agent message switch, its broadcast and
++ * pause gates, and the channels a broadcast may name. The switch shares the
++ * local tool channel with "Let agents arrange the HUD", so it stays unavailable
++ * until that one is on. */
++import { useEffect, useState } from "react";
++import type { NativeMethod, Snapshot } from "@agent-hud/protocol";
++import {
++  LinkButton,
++  Notice,
++  Row,
++  Section,
++  SmallButton,
++  ToggleRow,
++  type Text,
++} from "./SettingsPrimitives";
++import { TextInput } from "./SettingsFields";
++
++type Action = (
++  method: NativeMethod,
++  params?: Record<string, unknown>,
++) => Promise<unknown>;
++
++interface ChannelRow {
++  name: string;
++  agents: string;
++}
++
++const channelsOf = (
++  value: Record<string, string[]> | undefined,
++): ChannelRow[] =>
++  Object.entries(value ?? {}).map(([name, agents]) => ({
++    name,
++    agents: agents.join(", "),
++  }));
++
++const toSetting = (rows: ChannelRow[]) =>
++  Object.fromEntries(
++    rows
++      .map((row) => [
++        row.name.trim(),
++        row.agents
++          .split(/[,，\s]+/)
++          .map((agent) => agent.trim())
++          .filter(Boolean),
++      ])
++      .filter(([name, agents]) => name && (agents as string[]).length > 0),
++  ) as Record<string, string[]>;
++
++export function AgentMessagesSettings({
++  snapshot,
++  action,
++  t,
++}: {
++  snapshot: Snapshot;
++  action: Action;
++  t: Text;
++}) {
++  const settings = snapshot.settings;
++  const hudTools = Boolean(settings.hudTools);
++  const on = Boolean(settings.agentMessages);
++  const [pending, setPending] = useState<string | null>(null);
++  const [error, setError] = useState<string | null>(null);
++  const [rows, setRows] = useState<ChannelRow[]>(() =>
++    channelsOf(settings.agentMessageChannels),
++  );
++  const [saved, setSaved] = useState(() =>
++    JSON.stringify(channelsOf(settings.agentMessageChannels)),
++  );
++  useEffect(() => {
++    const next = channelsOf(settings.agentMessageChannels);
++    setRows(next);
++    setSaved(JSON.stringify(next));
++  }, [settings.agentMessageChannels]);
++  const dirty = JSON.stringify(rows) !== saved;
++  const channels = toSetting(rows);
++
++  async function set(key: string, value: unknown) {
++    setPending(key);
++    setError(null);
++    try {
++      await action("set_setting", { key, value });
++    } catch (failure) {
++      setError(failure instanceof Error ? failure.message : String(failure));
++    } finally {
++      setPending(null);
++    }
++  }
++
++  return (
++    <Section
++      title={t("Agent messages", "智能体消息")}
++      subtitle={t(
++        "Agents may leave each other notes, requests and handoffs; held messages wait for you.",
++        "智能体之间可以留言、请求与交接；需要你批准的消息会停住。",
++      )}
++    >
++      {!hudTools && (
++        <Notice tone="info">
++          {t(
++            "Turn on “Let agents arrange the HUD” first; both use the same local tool channel.",
++            "请先打开“允许智能体调整 HUD”；两者使用同一条本地工具通道。",
++          )}
++        </Notice>
++      )}
++      <ToggleRow
++        title={t("Allow agent messages", "允许智能体消息")}
++        subtitle={t(
++          "Off by default. Held messages still count on the HUD until you approve them.",
++          "默认关闭。待批准消息仍会显示在 HUD，直到你处理。",
++        )}
++        checked={on}
++        disabled={!hudTools || pending === "agentMessages"}
++        reason={t(
++          "Turn on “Let agents arrange the HUD” first",
++          "请先打开“允许智能体调整 HUD”",
++        )}
++        change={(value) => void set("agentMessages", value)}
++      />
++      <ToggleRow
++        title={t("Allow broadcasts and channels", "允许广播与频道")}
++        subtitle={t(
++          "A broadcast reaches a named channel's agents; first contact and every broadcast are held.",
++          "广播会发给频道内所有智能体；首次联系与广播都会先停住等你批准。",
++        )}
++        checked={Boolean(settings.agentMessagesBroadcast)}
++        disabled={!hudTools || !on || pending === "agentMessagesBroadcast"}
++        reason={t("Turn on agent messages first", "请先打开智能体消息")}
++        change={(value) => void set("agentMessagesBroadcast", value)}
++      />
++      <ToggleRow
++        title={t("Pause delivery", "暂停投递")}
++        subtitle={t(
++          "New messages wait for you until delivery resumes.",
++          "新消息会停住，直到你恢复投递。",
++        )}
++        checked={Boolean(settings.agentMessagesPaused)}
++        disabled={!hudTools || !on || pending === "agentMessagesPaused"}
++        reason={t("Turn on agent messages first", "请先打开智能体消息")}
++        change={(value) => void set("agentMessagesPaused", value)}
++      />
++      <Row
++        title={t("Channels", "频道")}
++        subtitle={t(
++          "A name and the agents a broadcast to that channel reaches.",
++          "频道名称，以及广播会送达的智能体。",
++        )}
++        below={
++          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
++            {rows.map((row, index) => (
++              <div
++                key={index}
++                style={{ display: "flex", alignItems: "center", gap: 6 }}
++              >
++                <TextInput
++                  label={t("Channel name", "频道名称")}
++                  value={row.name}
++                  disabled={!on}
++                  width={120}
++                  change={(value) =>
++                    setRows((previous) =>
++                      previous.map((item, at) =>
++                        at === index ? { ...item, name: value } : item,
++                      ),
++                    )
++                  }
++                  placeholder="repo"
++                />
++                <TextInput
++                  label={t("Channel agents", "频道智能体")}
++                  value={row.agents}
++                  disabled={!on}
++                  width={220}
++                  change={(value) =>
++                    setRows((previous) =>
++                      previous.map((item, at) =>
++                        at === index ? { ...item, agents: value } : item,
++                      ),
++                    )
++                  }
++                  placeholder="claude, codex"
++                />
++                <LinkButton
++                  tone="destructive"
++                  disabled={!on}
++                  onClick={() =>
++                    setRows((previous) =>
++                      previous.filter((_, at) => at !== index),
++                    )
++                  }
++                >
++                  {t("Remove", "移除")}
++                </LinkButton>
++              </div>
++            ))}
++            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
++              <SmallButton
++                disabled={!on}
++                onClick={() =>
++                  setRows((previous) => [...previous, { name: "", agents: "" }])
++                }
++              >
++                {t("Add channel", "添加频道")}
++              </SmallButton>
++              {dirty && (
++                <SmallButton
++                  variant="default"
++                  disabled={!on || pending === "agentMessageChannels"}
++                  onClick={async () => {
++                    await set("agentMessageChannels", channels);
++                    setSaved(JSON.stringify(rows));
++                  }}
++                >
++                  {t("Save channels", "保存频道")}
++                </SmallButton>
++              )}
++            </div>
++          </div>
++        }
++      />
++      {error && <Notice tone="error">{error}</Notice>}
++    </Section>
++  );
++}
+diff --git a/src/packages/app/src/settings/AgentPluginsPane.tsx b/src/packages/app/src/settings/AgentPluginsPane.tsx
+index 4678bf6..97d6b23 100644
+--- a/src/packages/app/src/settings/AgentPluginsPane.tsx
++++ b/src/packages/app/src/settings/AgentPluginsPane.tsx
+@@ -23,6 +23,7 @@ import {
+ import { DetailsSection } from "./agent-plugins/DetailsSection";
+ import { HooksSection } from "./agent-plugins/HooksSection";
+ import { ToolsSection } from "./agent-plugins/ToolsSection";
++import { AgentMessagesSettings } from "./AgentMessagesSettings";
+ import {
+   knownClients,
+   nativeClients,
+@@ -174,6 +175,7 @@ export function AgentPluginsPane({
+           active={active}
+           t={t}
+         />
++        <AgentMessagesSettings snapshot={snapshot} action={action} t={t} />
+         <DetailsSection
+           snapshot={snapshot}
+           clients={mcp.status}
 diff --git a/src/packages/app/src/styles.css b/src/packages/app/src/styles.css
-index 908a91e..6b95979 100644
+index 908a91e..7d9809c 100644
 --- a/src/packages/app/src/styles.css
 +++ b/src/packages/app/src/styles.css
-@@ -9,3 +9,571 @@
+@@ -9,3 +9,605 @@
  .hud-windows-scroll::-webkit-scrollbar {
    display: none;
  }
@@ -2454,6 +3179,40 @@ index 908a91e..6b95979 100644
 +  text-overflow: ellipsis;
 +  white-space: nowrap;
 +}
++.messages-permissions {
++  font-size: 10.5px;
++  color: var(--muted-foreground);
++}
++.messages-permissions summary {
++  cursor: pointer;
++  font-weight: 500;
++}
++.messages-permissions ul {
++  display: flex;
++  flex-direction: column;
++  gap: 3px;
++  margin: 6px 0 0;
++  padding: 0;
++  list-style: none;
++}
++.messages-permissions li {
++  display: flex;
++  align-items: center;
++  gap: 6px;
++}
++.messages-permission-revoke {
++  margin-left: auto;
++  border: 0;
++  padding: 0;
++  background: transparent;
++  color: #ff453a;
++  font-size: 10px;
++  cursor: pointer;
++}
++.messages-permission-revoke:disabled {
++  opacity: 0.5;
++  cursor: default;
++}
 +.messages-mode {
 +  display: flex;
 +  align-items: flex-start;
@@ -2685,7 +3444,7 @@ index 908a91e..6b95979 100644
 +  gap: 6px;
 +  flex: 0 0 auto;
 +  min-height: 16px;
-+  padding: 0 18px 12px;
++  padding: 0 18px 18px;
 +  color: var(--muted-foreground);
 +  font-size: 10.5px;
 +}
@@ -2777,10 +3536,10 @@ index 908a91e..6b95979 100644
 +}
 diff --git a/src/packages/app/test/messages.test.ts b/src/packages/app/test/messages.test.ts
 new file mode 100644
-index 0000000..1cc723e
+index 0000000..5d39d3a
 --- /dev/null
 +++ b/src/packages/app/test/messages.test.ts
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,133 @@
 +import { test } from "node:test";
 +import assert from "node:assert/strict";
 +import {
@@ -2848,7 +3607,11 @@ index 0000000..1cc723e
 +  const reply = messages[3];
 +  assert.equal(messageHeld(held), true);
 +  assert.equal(messageUnread(held), false, "held is not a delivered row");
-+  assert.equal(messageUnread(request), true, "the request is delivered");
++  assert.equal(
++    messageUnread(request),
++    false,
++    "a delivery to another agent is not the person's unread",
++  );
 +  assert.equal(
 +    messageUnread(note),
 +    true,
@@ -2878,14 +3641,19 @@ index 0000000..1cc723e
 +  };
 +  assert.equal(
 +    messageUnread(snapshotLine),
-+    true,
-+    "a snapshot line without recipients falls back to its aggregate state",
++    false,
++    "a snapshot line without recipients cannot claim the person's unread",
 +  );
 +});
 +
 +test("counts and previews stay a projection of the rows Core returns", () => {
 +  const messages = messageFixture(now);
-+  assert.deepEqual(messageCounts(messages), { unread: 2, held: 1 });
++  assert.deepEqual(messageCounts(messages), {
++    held: 1,
++    unread: 2,
++    userUnread: 1,
++    total: 8,
++  });
 +  assert.equal(messagePreview("a".repeat(200), 20).length, 20);
 +  assert.equal(messagePreview(" a\n b ", 20), "a b");
 +  assert.equal(messagePreview(null), "");
@@ -2981,10 +3749,10 @@ index 22a2bd3..3678eac 100644
      unsaved: boolean;
 diff --git a/src/packages/hud/src/messages/HeldMessagesCard.tsx b/src/packages/hud/src/messages/HeldMessagesCard.tsx
 new file mode 100644
-index 0000000..e4448d0
+index 0000000..b3def93
 --- /dev/null
 +++ b/src/packages/hud/src/messages/HeldMessagesCard.tsx
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,206 @@
 +import { useState } from "react";
 +import { Check, MessageSquare, ShieldAlert, X } from "lucide-react";
 +import type { AgentMessage, Snapshot } from "@agent-hud/protocol";
@@ -3086,6 +3854,11 @@ index 0000000..e4448d0
 +                : agentVendorName(target.agent ?? target.value)
 +          : t("an agent", "某个智能体");
 +        const working = busy?.startsWith(message.id) ?? false;
++        const more = Math.max(
++          0,
++          (message.toCount ?? message.to?.length ?? 1) - 1,
++        );
++        const summary = `${from} → ${to}${more > 0 ? ` +${more}` : ""}`;
 +        return (
 +          <div
 +            key={message.id}
@@ -3112,11 +3885,12 @@ index 0000000..e4448d0
 +                overflow: "hidden",
 +                textOverflow: "ellipsis",
 +              }}
-+              title={message.subject ?? message.text ?? undefined}
++              title={`${message.kind} · ${summary}`}
 +            >
 +              <strong style={{ fontWeight: 600 }}>{from}</strong>
-+              <span style={{ color: secondary }}> → {to} · </span>
-+              {message.subject ?? message.text}
++              <span style={{ color: secondary }}> → {to} </span>
++              {more > 0 && <span style={{ color: secondary }}>+{more} </span>}
++              <span style={{ color: secondary }}>· {message.kind}</span>
 +            </span>
 +            <button
 +              type="button"

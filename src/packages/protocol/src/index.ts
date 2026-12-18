@@ -464,7 +464,7 @@ export interface AgentMessageRecipient {
   value: string;
   agent: string | null;
   session: string | null;
-  state: AgentMessageState;
+  state?: AgentMessageState;
 }
 /** A reference passed with a message; the body never carries a transcript. */
 export interface AgentMessageArtifact {
@@ -499,9 +499,11 @@ export interface AgentMessage {
   /** What this session may do with it: claim, ack, reply. These are Agent
    * actions, not the person's local actions. */
   actions?: string[];
-  /** The recipients and their states, on the person's page and a thread. A
-   * snapshot's `latest` always carries null here. */
+  /** The recipients and their states, on the person's page and a thread. The
+   * snapshot's `latest` carries at most three recipients plus `toCount`. */
   to?: AgentMessageRecipient[] | null;
+  /** On the snapshot's list: the total recipient count when `to` is cut. */
+  toCount?: number;
 }
 /** The bounded section Core puts in every snapshot; text is cut to 200
  * characters and only the five newest messages are listed. */
@@ -512,12 +514,47 @@ export interface AgentMessagesSection {
   unread: number;
   /** Messages waiting for the person's approval. */
   held: number;
+  /** The person's own unread mail, for the HUD's mark on their inbox. */
+  userUnread: number;
   /** Unread messages by receiving agent, for the HUD's marks. */
   byAgent: Record<string, number>;
   latest: AgentMessage[];
   /** New messages wait for the person until it is resumed. */
   paused: boolean;
 }
+/** The counts a filtered page reports, the same numbers the marks carry. */
+export interface AgentMessageCounts {
+  held: number;
+  unread: number;
+  userUnread: number;
+  total: number;
+}
+/** One pair's policy, so an always-allow can be listed and revoked. */
+export interface AgentMessagePermission {
+  fromAgent: string;
+  toAgent: string;
+  policy: "allow" | "ask" | "deny";
+  updatedAt: string;
+}
+/** What `messages` returns: the person's page, its counts, and the policies. */
+export interface AgentMessagePage {
+  items: AgentMessage[];
+  nextCursor: string | null;
+  counts: AgentMessageCounts;
+  permissions: AgentMessagePermission[];
+}
+/** Everything `message_action` accepts. */
+export type AgentMessageAction =
+  | "approve"
+  | "reject"
+  | "read"
+  | "ack"
+  | "read_all"
+  | "send"
+  | "reply"
+  | "revoke_permission"
+  | "pause"
+  | "resume";
 export interface Capability {
   id: string;
   title: string;

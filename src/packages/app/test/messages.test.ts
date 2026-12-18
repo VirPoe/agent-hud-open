@@ -65,7 +65,11 @@ test("recipient rows decide unread and held, and a person's own message is read"
   const reply = messages[3];
   assert.equal(messageHeld(held), true);
   assert.equal(messageUnread(held), false, "held is not a delivered row");
-  assert.equal(messageUnread(request), true, "the request is delivered");
+  assert.equal(
+    messageUnread(request),
+    false,
+    "a delivery to another agent is not the person's unread",
+  );
   assert.equal(
     messageUnread(note),
     true,
@@ -95,14 +99,19 @@ test("recipient rows decide unread and held, and a person's own message is read"
   };
   assert.equal(
     messageUnread(snapshotLine),
-    true,
-    "a snapshot line without recipients falls back to its aggregate state",
+    false,
+    "a snapshot line without recipients cannot claim the person's unread",
   );
 });
 
 test("counts and previews stay a projection of the rows Core returns", () => {
   const messages = messageFixture(now);
-  assert.deepEqual(messageCounts(messages), { unread: 2, held: 1 });
+  assert.deepEqual(messageCounts(messages), {
+    held: 1,
+    unread: 2,
+    userUnread: 1,
+    total: 8,
+  });
   assert.equal(messagePreview("a".repeat(200), 20).length, 20);
   assert.equal(messagePreview(" a\n b ", 20), "a b");
   assert.equal(messagePreview(null), "");

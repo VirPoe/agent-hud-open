@@ -1,11 +1,18 @@
 /* The one place the Messages page reads the message ledger. Core's snapshot
- * carries the counts; the page and each thread arrive from the local
- * `messages` method, the same channel every other page uses. A preview build
- * (no Tauri, no engine) falls back to the typed fixture; a running app without
- * the method shows what the snapshot has and says so. */
+ * carries the marks; the page, a thread, its counts and the always-allow list
+ * arrive from the local `messages` method. A preview build (no Tauri, no
+ * engine) falls back to the typed fixture; a running app without the method
+ * shows what the snapshot has and says so. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import type { AgentMessage, NativeMethod, Snapshot } from "./types";
+import type {
+  AgentMessage,
+  AgentMessageCounts,
+  AgentMessagePage,
+  AgentMessagePermission,
+  NativeMethod,
+  Snapshot,
+} from "./types";
 import {
   filterThreads,
   mergeThreadMessages,
@@ -21,19 +28,22 @@ type Action = (
   params?: Record<string, unknown>,
 ) => Promise<unknown>;
 
-/** The local `messages` page. Core promises these two fields and clamps the
- * page to 50 rows. */
-interface MessagePage {
-  items: AgentMessage[];
-  nextCursor: string | null;
-}
-
-/** The local `message_action` payloads. The Agent-side actions (send, reply,
- * ack, claim) are deliberately absent: the person's UI must not impersonate a
- * caller. */
-type MessageAction =
+/** The payloads `message_action` accepts. The Agent-side methods (send as an
+ * agent, claim, ack as an agent) stay on the MCP channel and are not here. */
+export type MessageAction =
   | { action: "approve"; messageId: string; always?: boolean }
   | { action: "reject"; messageId: string }
+  | { action: "read" | "ack"; messageId: string }
+  | { action: "read_all" }
+  | {
+      action: "send";
+      to: string;
+      text: string;
+      kind?: AgentMessage["kind"];
+      subject?: string;
+    }
+  | { action: "reply"; messageId: string; text: string; subject?: string }
+  | { action: "revoke_permission"; fromAgent: string; toAgent: string }
   | { action: "pause" | "resume" };
 
 export type MessagesMode = "live" | "preview" | "degraded" | "unavailable";
@@ -47,17 +57,34 @@ export interface MessagesState {
   refreshing: boolean;
   loadingMore: boolean;
   threads: MessageThread[];
-  unread: number;
-  held: number;
+  counts: AgentMessageCounts;
+  permissions: AgentMessagePermission[];
   paused: boolean;
   selectedId: string | null;
   select: (id: string) => void;
   visibleThreads: MessageThread[];
   selected: MessageThread | null;
-  /** Only the local methods Core promises: approve, reject, pause, resume. */
+  /** Send as the person; Core writes `from=user` and delivers immediately. */
+  send: (draft: {
+    to: string;
+    text: string;
+    kind?: AgentMessage["kind"];
+    subject?: string;
+  }) => Promise<boolean>;
+  /** Reply to the message's original sender, in its thread. */
+  reply: (
+    messageId: string,
+    text: string,
+    subject?: string,
+  ) => Promise<boolean>;
+  /** Clear one message's user-side unread row. */
+  read: (messageId: string) => Promise<boolean>;
+  /** Clear every user-side unread row; returns how many changed. */
+  readAll: () => Promise<boolean>;
   approve: (messageId: string, always?: boolean) => Promise<boolean>;
   reject: (messageId: string) => Promise<boolean>;
   setPaused: (paused: boolean) => Promise<boolean>;
+  revokePermission: (fromAgent: string, toAgent: string) => Promise<boolean>;
   acting: string | null;
   actionError: string | null;
   clearActionError: () => void;
@@ -74,17 +101,41 @@ export interface MessagesState {
 const messageOf = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);
 
-function pageOf(value: unknown): MessagePage {
-  const result = value as MessagePage;
+const zeroCounts = (): AgentMessageCounts => ({
+  held: 0,
+  unread: 0,
+  userUnread: 0,
+  total: 0,
+});
+
+function pageOf(value: unknown): AgentMessagePage {
+  const result = value as AgentMessagePage;
   if (
     !result ||
     !Array.isArray(result.items) ||
     (result.nextCursor !== null &&
       result.nextCursor !== undefined &&
-      typeof result.nextCursor !== "string")
+      typeof result.nextCursor !== "string") ||
+    !result.counts ||
+    typeof result.counts.userUnread !== "number" ||
+    !Array.isArray(result.permissions)
   )
     throw new Error("The runtime returned an unsupported messages response.");
-  return { items: result.items, nextCursor: result.nextCursor ?? null };
+  return {
+    items: result.items,
+    nextCursor: result.nextCursor ?? null,
+    counts: result.counts,
+    permissions: result.permissions,
+  };
+}
+
+function refusedMessage(value: unknown) {
+  if (!value || typeof value !== "object") return null;
+  const result = value as Record<string, unknown>;
+  if (result.refused !== true) return null;
+  return typeof result.message === "string"
+    ? result.message
+    : "The message was refused.";
 }
 
 export function useMessages({
@@ -107,6 +158,8 @@ export function useMessages({
   const revision = snapshot.agentMessages?.revision ?? 0;
   const [items, setItems] = useState<AgentMessage[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [counts, setCounts] = useState<AgentMessageCounts>(zeroCounts);
+  const [permissions, setPermissions] = useState<AgentMessagePermission[]>([]);
   const [mode, setMode] = useState<MessagesMode>("live");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -130,10 +183,14 @@ export function useMessages({
 
   const fallbackTo = useCallback((failure: unknown) => {
     const preview = !isTauri();
-    const latest = snapshotRef.current.agentMessages?.latest ?? [];
+    const section = snapshotRef.current.agentMessages;
+    const latest = section?.latest ?? [];
     if (preview) {
-      setItems(messageFixture());
+      const fixture = messageFixture();
+      setItems(fixture);
       setNextCursor(null);
+      setCounts(messageCounts(fixture));
+      setPermissions([]);
       setMode("preview");
       setNotice("preview");
       setError(null);
@@ -142,6 +199,13 @@ export function useMessages({
     if (latest.length) {
       setItems(latest);
       setNextCursor(null);
+      setCounts({
+        held: section?.held ?? 0,
+        unread: section?.unread ?? 0,
+        userUnread: section?.userUnread ?? 0,
+        total: latest.length,
+      });
+      setPermissions([]);
       setMode("degraded");
       setNotice("degraded");
       setError(messageOf(failure));
@@ -149,6 +213,8 @@ export function useMessages({
     }
     setItems([]);
     setNextCursor(null);
+    setCounts(zeroCounts());
+    setPermissions([]);
     setMode("unavailable");
     setNotice("unavailable");
     setError(messageOf(failure));
@@ -162,13 +228,19 @@ export function useMessages({
     else setLoading(true);
     setError(null);
     void actionRef
-      .current("messages", { limit: 50 })
+      .current("messages", {
+        limit: 50,
+        ...(filter === "held" ? { heldOnly: true } : {}),
+        ...(filter === "unread" ? { unreadOnly: true } : {}),
+      })
       .then(pageOf)
       .then((result) => {
         if (sequence.current !== id) return;
         loaded.current = true;
         setItems(result.items);
         setNextCursor(result.nextCursor);
+        setCounts(result.counts);
+        setPermissions(result.permissions);
         setMode("live");
         setNotice(null);
         setError(null);
@@ -185,15 +257,15 @@ export function useMessages({
     return () => {
       sequence.current += 1;
     };
-    // `fallbackTo` reads the snapshot's newest messages, which the revision covers.
-  }, [active, revision, refreshKey, fallbackTo]);
+    // `fallbackTo` reads the snapshot's section, which the revision covers.
+  }, [active, revision, filter, refreshKey, fallbackTo]);
 
   useEffect(() => {
     setPausedState(snapshot.agentMessages?.paused ?? false);
   }, [snapshot.agentMessages?.paused]);
 
-  // A thread opens with its own read: the inbox page may be one page of many,
-  // and a thread's older messages need not sit on it.
+  // A thread opens with its own read: the filtered inbox page may not contain
+  // the thread's older messages.
   useEffect(() => {
     if (!active || mode !== "live" || !selectedId) return;
     const key = `${selectedId}:${revision}:${refreshKey}`;
@@ -211,6 +283,8 @@ export function useMessages({
         setItems((previous) =>
           mergeThreadMessages(previous, selectedId, result.items),
         );
+        setCounts(result.counts);
+        setPermissions(result.permissions);
         setDetailCursor(result.nextCursor);
       })
       .catch((failure: unknown) => {
@@ -233,7 +307,6 @@ export function useMessages({
     () => threads.find((thread) => thread.id === selectedId) ?? null,
     [threads, selectedId],
   );
-  const counts = useMemo(() => messageCounts(items), [items]);
 
   useEffect(() => {
     if (selectedId && threads.some((thread) => thread.id === selectedId))
@@ -242,14 +315,17 @@ export function useMessages({
     if (next !== selectedId) setSelectedId(next);
   }, [threads, visibleThreads, selectedId]);
 
-  const select = useCallback((id: string) => setSelectedId(id), []);
+  const select = useCallback((id: string) => {
+    setSelectedId(id);
+    setDetailCursor(null);
+  }, []);
 
   const run = useCallback(
     async (payload: MessageAction, key: string) => {
       if (mode !== "live") {
         setActionError(
           mode === "preview"
-            ? "Preview: approval and pause need the local engine."
+            ? "Preview: message actions need the local engine."
             : "The local message actions are not available in this build.",
         );
         return false;
@@ -257,15 +333,20 @@ export function useMessages({
       setActing(key);
       setActionError(null);
       try {
-        await actionRef.current(
+        const result = await actionRef.current(
           "message_action",
           payload as unknown as Record<string, unknown>,
         );
+        const refused = refusedMessage(result);
+        if (refused) {
+          setActionError(refused);
+          return false;
+        }
         if (payload.action === "pause" || payload.action === "resume")
           setPausedState(payload.action === "pause");
         setRefreshKey((value) => value + 1);
-        // The counts are the snapshot's; a successful action bumps Core's
-        // revision, and this refresh asks for it without inventing a state.
+        // Counts are the snapshot's; a write bumps Core's revision, and this
+        // asks for it without inventing a local state.
         void actionRef.current("refresh").catch(() => {});
         return true;
       } catch (failure) {
@@ -283,7 +364,12 @@ export function useMessages({
     const id = sequence.current;
     setLoadingMore(true);
     void actionRef
-      .current("messages", { limit: 50, cursor: nextCursor })
+      .current("messages", {
+        limit: 50,
+        after: nextCursor,
+        ...(filter === "held" ? { heldOnly: true } : {}),
+        ...(filter === "unread" ? { unreadOnly: true } : {}),
+      })
       .then(pageOf)
       .then((result) => {
         if (sequence.current !== id) return;
@@ -295,12 +381,14 @@ export function useMessages({
           ];
         });
         setNextCursor(result.nextCursor);
+        setCounts(result.counts);
+        setPermissions(result.permissions);
       })
       .catch((failure: unknown) => {
         if (sequence.current === id) setError(messageOf(failure));
       })
       .finally(() => setLoadingMore(false));
-  }, [nextCursor, loadingMore]);
+  }, [nextCursor, loadingMore, filter]);
 
   const loadMoreThread = useCallback(() => {
     if (!selectedId || !detailCursor || detailLoadingMore) return;
@@ -310,11 +398,13 @@ export function useMessages({
       .current("messages", {
         threadId: id,
         limit: 50,
-        cursor: detailCursor,
+        after: detailCursor,
       })
       .then(pageOf)
       .then((result) => {
         setItems((previous) => mergeThreadMessages(previous, id, result.items));
+        setCounts(result.counts);
+        setPermissions(result.permissions);
         setDetailCursor(result.nextCursor);
       })
       .catch((failure: unknown) => setDetailError(messageOf(failure)))
@@ -329,13 +419,37 @@ export function useMessages({
     refreshing,
     loadingMore,
     threads,
-    unread: counts.unread,
-    held: counts.held,
+    counts,
+    permissions,
     paused,
     selectedId,
     select,
     visibleThreads,
     selected,
+    send: (draft) =>
+      run(
+        {
+          action: "send",
+          to: draft.to,
+          text: draft.text,
+          ...(draft.kind ? { kind: draft.kind } : {}),
+          ...(draft.subject ? { subject: draft.subject } : {}),
+        },
+        "send",
+      ),
+    reply: (messageId, text, subject) =>
+      run(
+        {
+          action: "reply",
+          messageId,
+          text,
+          ...(subject ? { subject } : {}),
+        },
+        `reply:${messageId}`,
+      ),
+    read: (messageId) =>
+      run({ action: "read", messageId }, `read:${messageId}`),
+    readAll: () => run({ action: "read_all" }, "read_all"),
     approve: (messageId, always) =>
       run(
         { action: "approve", messageId, ...(always ? { always: true } : {}) },
@@ -345,6 +459,11 @@ export function useMessages({
       run({ action: "reject", messageId }, `reject:${messageId}`),
     setPaused: (next) =>
       run({ action: next ? "pause" : "resume" }, next ? "pause" : "resume"),
+    revokePermission: (fromAgent, toAgent) =>
+      run(
+        { action: "revoke_permission", fromAgent, toAgent },
+        `revoke:${fromAgent}:${toAgent}`,
+      ),
     acting,
     actionError,
     clearActionError: () => setActionError(null),

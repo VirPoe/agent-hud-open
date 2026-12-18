@@ -99,6 +99,11 @@ export function HeldMessagesCard({
                 : agentVendorName(target.agent ?? target.value)
           : t("an agent", "某个智能体");
         const working = busy?.startsWith(message.id) ?? false;
+        const more = Math.max(
+          0,
+          (message.toCount ?? message.to?.length ?? 1) - 1,
+        );
+        const summary = `${from} → ${to}${more > 0 ? ` +${more}` : ""}`;
         return (
           <div
             key={message.id}
@@ -125,11 +130,12 @@ export function HeldMessagesCard({
                 overflow: "hidden",
                 textOverflow: "ellipsis",
               }}
-              title={message.subject ?? message.text ?? undefined}
+              title={`${message.kind} · ${summary}`}
             >
               <strong style={{ fontWeight: 600 }}>{from}</strong>
-              <span style={{ color: secondary }}> → {to} · </span>
-              {message.subject ?? message.text}
+              <span style={{ color: secondary }}> → {to} </span>
+              {more > 0 && <span style={{ color: secondary }}>+{more} </span>}
+              <span style={{ color: secondary }}>· {message.kind}</span>
             </span>
             <button
               type="button"

@@ -256,6 +256,40 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.messages-permissions {
+  font-size: 10.5px;
+  color: var(--muted-foreground);
+}
+.messages-permissions summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.messages-permissions ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.messages-permissions li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.messages-permission-revoke {
+  margin-left: auto;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #ff453a;
+  font-size: 10px;
+  cursor: pointer;
+}
+.messages-permission-revoke:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .messages-mode {
   display: flex;
   align-items: flex-start;
@@ -487,7 +521,7 @@
   gap: 6px;
   flex: 0 0 auto;
   min-height: 16px;
-  padding: 0 18px 12px;
+  padding: 0 18px 18px;
   color: var(--muted-foreground);
   font-size: 10.5px;
 }
