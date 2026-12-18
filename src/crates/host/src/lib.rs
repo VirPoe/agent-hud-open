@@ -250,6 +250,7 @@ impl Service {
             app.clone(),
             Arc::downgrade(&backend),
             tools_directory,
+            Arc::clone(&wake),
         ));
         backend
             .lock()
@@ -593,6 +594,9 @@ async fn native_request(
         let result=backend.request(&app,&method,params);
         // A newly enabled client's logs are read by the next collection pass.
         if result.is_ok() && method=="set_provider" {wake_collector(&wake, DATA);}
+        // A message action changes the snapshot's message section; the
+        // collector's request turn republishes it.
+        if result.is_ok() && method.starts_with("message_") {wake_collector(&wake, REQUEST);}
         if result.is_ok(){if let Some(key)=edited{if let Some(view)=app.state::<presentation::Presentation>().manual_app_edit(&key){coordinator::presentation_changed(&app,&view);}}}
         result
     })

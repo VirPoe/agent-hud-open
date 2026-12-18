@@ -517,6 +517,14 @@ export interface AppSettings {
   hudVisible: boolean;
   showMenuBarIcon?: boolean;
   hudTools?: boolean;
+  /** Let agents exchange ledger messages through the MCP relay. Off by default. */
+  agentMessages?: boolean;
+  /** Let a message address broadcast or a channel. Off by default. */
+  agentMessagesBroadcast?: boolean;
+  /** Hold every new message for the person until resumed. */
+  agentMessagesPaused?: boolean;
+  /** Channels a broadcast may name: a name and the agents subscribed. */
+  agentMessageChannels?: Record<string, string[]>;
   /** Answer the Claude desktop app's questions on the HUD through Agent HUD's Claude Code plugin; on unless turned off. */
   claudeAnswers?: boolean;
 }
@@ -606,11 +614,78 @@ export interface Snapshot {
   approvals: Approval[];
   /** Native client receipts; queue acceptance alone is not delivery confirmation. */
   requestDeliveries?: RequestDelivery[];
+  /** Cross-agent messages: counts for marks, and the newest few for lists. */
+  agentMessages?: AgentMessagesSection;
   settings: AppSettings;
   capabilities: Capability[];
   billing: BillingAccount[];
   /** From Core: the relays the clients are configured with, for consent in Settings. */
   relays?: RelaySource[];
+}
+/** One message between agents, as the person's list and a snapshot's latest
+ * five show it. The body is the other agent's words, never the user's. */
+export interface AgentMessage {
+  id: string;
+  /** The first message's id; replies keep it. */
+  threadId: string;
+  replyTo?: string | null;
+  kind: "note" | "request" | "reply" | "handoff" | "broadcast";
+  from: {
+    agent: string;
+    session: string | null;
+    turn?: string | null;
+    /** The relay named a session, not only an agent. */
+    verified: boolean;
+  };
+  state:
+    | "queued"
+    | "held"
+    | "delivered"
+    | "claimed"
+    | "read"
+    | "replied"
+    | "completed"
+    | "expired"
+    | "rejected";
+  subject?: string | null;
+  text?: string | null;
+  artifacts?: AgentMessageArtifact[];
+  constraints?: string[];
+  createdAt: string;
+  expiresAt?: string | null;
+  replyBy?: string | null;
+  /** What this session may do with it: claim, ack, reply. */
+  actions?: string[];
+  /** The recipients and their states, on the person's page and a thread. */
+  to?:
+    | {
+        kind: "session" | "agent" | "channel" | "broadcast" | "user";
+        value: string;
+        agent: string | null;
+        session: string | null;
+        state: AgentMessage["state"];
+      }[]
+    | null;
+}
+export interface AgentMessageArtifact {
+  kind: "file" | "session" | "url" | "commit";
+  value: string;
+  note?: string;
+}
+/** The bounded section Core puts in every snapshot; text is cut to 200
+ * characters and only the five newest messages are listed. */
+export interface AgentMessagesSection {
+  /** Bumped by every message write, so a snapshot re-renders. */
+  revision: number;
+  /** Messages waiting in an inbox, including the person's own. */
+  unread: number;
+  /** Messages waiting for the person's approval. */
+  held: number;
+  /** Unread messages by receiving agent, for the HUD's marks. */
+  byAgent: Record<string, number>;
+  latest: AgentMessage[];
+  /** New messages wait for the person until it is resumed. */
+  paused: boolean;
 }
 /** A price per million tokens; an empty cache rate takes the input's. */
 export interface CustomPrice {
@@ -955,4 +1030,13 @@ export type NativeMethod =
   | "remove_credentials"
   | "add_relay_source"
   | "set_relay_kind"
-  | "remove_relay_source";
+  | "remove_relay_source"
+  | "messages"
+  | "message_send"
+  | "message_inbox"
+  | "message_claim"
+  | "message_ack"
+  | "message_reply"
+  | "message_thread"
+  | "message_channels"
+  | "message_action";

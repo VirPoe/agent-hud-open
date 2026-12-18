@@ -148,7 +148,79 @@ pub(crate) fn schema(db: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS source_proto_message ON source_proto_identity(path, generation, kind, message);
         CREATE INDEX IF NOT EXISTS source_proto_execution ON source_proto_identity(path, generation, kind, execution);
         CREATE INDEX IF NOT EXISTS source_proto_label ON source_proto_identity(path, generation, kind, label);
-        CREATE INDEX IF NOT EXISTS source_proto_response ON source_proto_identity(path, generation, kind, response);",
+        CREATE INDEX IF NOT EXISTS source_proto_response ON source_proto_identity(path, generation, kind, response);
+
+        -- Cross-agent messages (`crate::messages`): one row per message and one
+        -- recipient row per addressee, so a broadcast keeps one body. These are
+        -- facts in this ledger, not another transcript reader or token path.
+        CREATE TABLE IF NOT EXISTS agent_message(
+            id            TEXT PRIMARY KEY,
+            thread_id     TEXT NOT NULL,
+            reply_to      TEXT,
+            kind          TEXT NOT NULL,
+            from_agent    TEXT NOT NULL,
+            from_session  TEXT,
+            from_turn     TEXT,
+            created_by    TEXT NOT NULL,
+            body          TEXT NOT NULL,
+            digest        TEXT NOT NULL,
+            dedupe_key    TEXT,
+            created_at_ms INTEGER NOT NULL,
+            expires_at_ms INTEGER,
+            reply_by_ms   INTEGER,
+            state         TEXT NOT NULL,
+            policy        TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS agent_message_dedupe
+            ON agent_message(from_agent, coalesce(from_session,''), dedupe_key)
+            WHERE dedupe_key IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS agent_message_thread ON agent_message(thread_id, created_at_ms);
+        CREATE INDEX IF NOT EXISTS agent_message_expiry ON agent_message(state, expires_at_ms);
+
+        CREATE TABLE IF NOT EXISTS agent_message_recipient(
+            message_id       TEXT NOT NULL,
+            to_kind          TEXT NOT NULL,
+            to_value         TEXT NOT NULL,
+            to_agent         TEXT,
+            to_session       TEXT,
+            state            TEXT NOT NULL,
+            claimed_by       TEXT,
+            claimed_at_ms    INTEGER,
+            delivered_at_ms  INTEGER,
+            read_at_ms       INTEGER,
+            replied_at_ms    INTEGER,
+            reason           TEXT,
+            PRIMARY KEY(message_id, to_kind, to_value)
+        );
+        CREATE INDEX IF NOT EXISTS agent_message_inbox
+            ON agent_message_recipient(to_agent, to_session, state);
+
+        CREATE TABLE IF NOT EXISTS agent_message_permission(
+            from_agent TEXT NOT NULL,
+            to_agent   TEXT NOT NULL,
+            policy     TEXT NOT NULL,
+            updated_at_ms INTEGER NOT NULL,
+            PRIMARY KEY(from_agent, to_agent)
+        );
+
+        CREATE TABLE IF NOT EXISTS agent_message_channel(
+            name          TEXT PRIMARY KEY,
+            agents        TEXT NOT NULL,
+            sessions      TEXT,
+            created_at_ms INTEGER NOT NULL,
+            created_by    TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS agent_message_audit(
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            at_ms      INTEGER NOT NULL,
+            actor_kind TEXT NOT NULL,
+            actor      TEXT NOT NULL,
+            action     TEXT NOT NULL,
+            message_id TEXT,
+            detail     TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS agent_message_audit_time ON agent_message_audit(at_ms);",
     )?;
 
     ensure_column(db, "ingestion_logs", "head", "TEXT")?;

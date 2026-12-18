@@ -110,6 +110,7 @@ impl crate::AgentHudCore {
         self.render.accounts.hash(&mut hash);
         self.hook_events.revision().hash(&mut hash);
         self.requests.revision().hash(&mut hash);
+        self.messages.revision().hash(&mut hash);
         self.settings.to_string().hash(&mut hash);
         self.source_notice.hash(&mut hash);
         self.storage_issue.hash(&mut hash);
@@ -158,6 +159,7 @@ impl crate::AgentHudCore {
             live,
             self.hook_events.next_change(now),
             self.requests.next_deadline(),
+            self.messages.next_deadline(self.database.as_ref()),
             self.meters.view.as_ref().and_then(|view| view.valid_until),
         ]
         .into_iter()
@@ -207,6 +209,11 @@ impl crate::AgentHudCore {
         self.ensure_usage_projection();
         let now = self.prepare_meters()?;
         self.requests.expire(now);
+        // A message's expiry and a lapsed claim are deadlines too; the wake
+        // time is `render_due`'s, so nothing polls.
+        if let Some(database) = &self.database {
+            self.messages.sweep(database, now);
+        }
         self.hook_events.ingest(&[], now);
         let deliveries = self.requests.deliveries(now);
         self.refresh_sessions_revision(now);
@@ -240,13 +247,14 @@ impl crate::AgentHudCore {
         let island_events = self
             .island_events
             .update(&sessions, &quotas, &accounts, now);
+        let agent_messages = self.messages_section(self.database.as_ref());
         self.render.last = Some((self.render_key(), self.render_due(now)));
         let projection = self
             .usage_projection
             .as_ref()
             .expect("usage projection prepared");
         Ok(
-            json!({"islandEvents":island_events,"schemaVersion":1,"statisticsRevision":self.statistics.revision,"sessionsRevision":self.sessions_revision,"sessionScope":"recent","indexing":indexing,"generatedAt":Utc::now().to_rfc3339(),"mode":if self.demo{"demo"}else{"live"},"connection":{"status":"connected","platform":self.platform,"message":notice.unwrap_or_else(|| l10n::text("本机会话日志与客户端事件；回调连接状态另行显示", "Local transcripts and client events; hook connection status is reported separately."))},"totals":projection.totals.json(),"quotas":quotas,"accounts":accounts,"sessions":sessions,"timeline":projection.timeline,"providers":providers,"approvals":approvals,"requestDeliveries":deliveries,"settings":self.settings,"language":if crate::l10n::chinese(){"zh"}else{"en"},"capabilities":serde_json::from_str::<Value>(include_str!("../../../packages/protocol/capabilities.json")).expect("checked-in capability manifest"),"billing":billing,"relays":relays}),
+            json!({"islandEvents":island_events,"schemaVersion":1,"statisticsRevision":self.statistics.revision,"sessionsRevision":self.sessions_revision,"sessionScope":"recent","indexing":indexing,"generatedAt":Utc::now().to_rfc3339(),"mode":if self.demo{"demo"}else{"live"},"connection":{"status":"connected","platform":self.platform,"message":notice.unwrap_or_else(|| l10n::text("本机会话日志与客户端事件；回调连接状态另行显示", "Local transcripts and client events; hook connection status is reported separately."))},"totals":projection.totals.json(),"quotas":quotas,"accounts":accounts,"sessions":sessions,"timeline":projection.timeline,"providers":providers,"approvals":approvals,"requestDeliveries":deliveries,"agentMessages":agent_messages,"settings":self.settings,"language":if crate::l10n::chinese(){"zh"}else{"en"},"capabilities":serde_json::from_str::<Value>(include_str!("../../../packages/protocol/capabilities.json")).expect("checked-in capability manifest"),"billing":billing,"relays":relays}),
         )
     }
 

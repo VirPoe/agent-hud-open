@@ -45,6 +45,9 @@ pub(super) struct ToolsChannel {
     app: tauri::AppHandle,
     backend: Weak<Mutex<Backend>>,
     directory: PathBuf,
+    /// The collector's wake bits, so a message write reaches the HUD without
+    /// a new event path or another thread.
+    wake: Arc<(Mutex<u8>, std::sync::Condvar)>,
     state: Mutex<ChannelState>,
 }
 impl ToolsChannel {
@@ -52,11 +55,13 @@ impl ToolsChannel {
         app: tauri::AppHandle,
         backend: Weak<Mutex<Backend>>,
         directory: PathBuf,
+        wake: Arc<(Mutex<u8>, std::sync::Condvar)>,
     ) -> Self {
         Self {
             app,
             backend,
             directory,
+            wake,
             state: Mutex::new(ChannelState::Disabled),
         }
     }
@@ -67,9 +72,10 @@ impl ToolsChannel {
         state.configure(enabled, || {
             let backend = self.backend.clone();
             let app = self.app.clone();
+            let wake = Arc::clone(&self.wake);
             let handler = Arc::new(move |request: Value, active: &AtomicBool| {
                 let id = request.get("id").cloned().unwrap_or(Value::Null);
-                match handle(&app, &backend, &request, active) {
+                match handle(&app, &backend, &wake, &request, active) {
                     Ok(result) => json!({"id":id,"result":result}),
                     Err(error) => {
                         json!({"id":id,"error":{"code":"tools_unavailable","message":error}})
@@ -104,6 +110,7 @@ pub(super) fn extension_request(
 fn handle(
     app: &tauri::AppHandle,
     weak: &Weak<Mutex<Backend>>,
+    wake: &(Mutex<u8>, std::sync::Condvar),
     request: &Value,
     active: &AtomicBool,
 ) -> Result<Value, String> {
@@ -112,6 +119,49 @@ fn handle(
         .as_str()
         .ok_or("Tool method is required")?;
     let params = request.get("params").cloned().unwrap_or(json!({}));
+    if MESSAGE_METHODS.contains(&method) {
+        // The relay names the calling session; a Harness host names only the
+        // process that started it, which the app's plugin resolves.
+        let plugin = app.try_state::<super::deepseek_plugin::DeepSeekPlugin>();
+        let channel = plugin.as_deref().map(|plugin| plugin.channel());
+        let params = with_message_caller(channel, method, params, std::time::SystemTime::now());
+        let mut owner = backend
+            .lock()
+            .map_err(|_| "Application state unavailable")?;
+        if !active.load(Ordering::Acquire) {
+            return Err("Local tools are disabled".into());
+        }
+        let (hud_tools, agent_messages) = {
+            let snapshot = owner
+                .snapshot
+                .as_ref()
+                .ok_or("Application data is loading")?;
+            (
+                snapshot["settings"]["hudTools"] == true,
+                snapshot["settings"]["agentMessages"] == true,
+            )
+        };
+        if !hud_tools {
+            return Err("Local tools are disabled".into());
+        }
+        if !agent_messages {
+            return Err(agent_hud_runtime::l10n::text(
+                "Agent 消息总开关已关闭。请在 Agent HUD 设置中打开“Agent 消息”，再使用消息工具。",
+                "Agent messages are off. Turn on \"Agent messages\" in Agent HUD's settings, then use the message tools.",
+            ));
+        }
+        let result = if MESSAGE_WRITES.contains(&method) {
+            owner.runtime.request(method, params)
+        } else {
+            owner.runtime.local_query(method, params)
+        };
+        if result.is_ok() {
+            // A send, a claim or an inbox read changed the snapshot's message
+            // section; the collector's own request turn publishes it.
+            super::wake_collector(wake, super::REQUEST);
+        }
+        return result;
+    }
     if HOST_METHODS.contains(&method) {
         // The product's own tool groups and switches: not HUD tools', and
         // never with the application's lock held, which the product's own
@@ -193,6 +243,28 @@ fn handle(
 /// and running one. Nothing else reaches the product from this channel.
 const HOST_METHODS: [&str; 2] = ["host_tools", "host_tool"];
 
+/// The cross-agent message methods (`crate::messages`), reached from the
+/// relay's seven message tools and the person's message actions.
+const MESSAGE_METHODS: [&str; 8] = [
+    "message_send",
+    "message_inbox",
+    "message_claim",
+    "message_ack",
+    "message_reply",
+    "message_thread",
+    "message_channels",
+    "message_action",
+];
+
+/// The message methods that write; the others answer from the ledger.
+const MESSAGE_WRITES: [&str; 5] = [
+    "message_send",
+    "message_claim",
+    "message_ack",
+    "message_reply",
+    "message_action",
+];
+
 /// Whether the channel listens: for HUD tools while their switch is on, and
 /// for the product's own tools while one of its groups is on.
 pub(super) fn channel_wanted(
@@ -222,6 +294,38 @@ fn with_caller(
     }
     let found = channel.zip(parent).and_then(|(channel, host)| {
         channel.caller(host, params["name"].as_str()?, &params["arguments"], now)
+    });
+    if let Some(session) = found {
+        use agent_hud_runtime::hud_tools::Client;
+        params["caller"] =
+            json!({"client": Client::DeepSeek.id(), "sessionId": session, "turnId": null});
+    }
+    params
+}
+
+/// The same caller note as `with_caller`, for a message method: the tool's own
+/// name is `hud_<method>`, and its arguments are the call's parameters without
+/// the identity the relay added.
+fn with_message_caller(
+    channel: Option<&agent_hud_runtime::deepseek_plugin::DeepSeekChannel>,
+    method: &str,
+    mut params: Value,
+    now: std::time::SystemTime,
+) -> Value {
+    let parent = params
+        .as_object_mut()
+        .and_then(|params| params.remove("parent"))
+        .and_then(|parent| parent.as_u64())
+        .and_then(|parent| u32::try_from(parent).ok());
+    if !params["caller"].is_null() {
+        return params;
+    }
+    let mut arguments = params.clone();
+    if let Some(object) = arguments.as_object_mut() {
+        object.remove("caller");
+    }
+    let found = channel.zip(parent).and_then(|(channel, host)| {
+        channel.caller(host, &format!("hud_{method}"), &arguments, now)
     });
     if let Some(session) = found {
         use agent_hud_runtime::hud_tools::Client;

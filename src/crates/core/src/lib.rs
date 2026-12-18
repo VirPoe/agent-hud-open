@@ -28,6 +28,7 @@ mod ingestion;
 mod island_events;
 mod legacy;
 mod log_files;
+mod messages;
 mod presentation;
 mod prices;
 mod pricing;
@@ -148,6 +149,8 @@ pub struct AgentHudCore {
     workbuddy_metering: agent_hud_agents::buddy::transcript::WorkBuddyMeteringReading,
     /// What each listed session's row shows of its breakdown, until its logs move.
     session_rows: session_breakdown::SessionRows,
+    /// Cross-agent messages: their rules, budgets, revision and deadlines.
+    messages: messages::Hub,
 }
 
 impl AgentHudCore {
@@ -162,7 +165,7 @@ impl AgentHudCore {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or(Value::Null);
-        let mut settings = json!({"quotaDisplay":"consumed","codexHomes":[],"antigravityCliSettings":[],"appearance":"system","appearanceFollowsScreen":false,"language":"system","clientHooks":false,"readCopilotQuota":false,"approvalWaitMinutes":10,"launchAtLogin":true,"animations":true,"hudVisible":true,"showMenuBarIcon":true,"hudTools":false,"claudeAnswers":true,"relayReading":[],"customPrices":{},"relayMultipliers":{},"localKinds":{}});
+        let mut settings = json!({"quotaDisplay":"consumed","codexHomes":[],"antigravityCliSettings":[],"appearance":"system","appearanceFollowsScreen":false,"language":"system","clientHooks":false,"readCopilotQuota":false,"approvalWaitMinutes":10,"launchAtLogin":true,"animations":true,"hudVisible":true,"showMenuBarIcon":true,"hudTools":false,"claudeAnswers":true,"relayReading":[],"customPrices":{},"relayMultipliers":{},"localKinds":{},"agentMessages":false,"agentMessagesBroadcast":false,"agentMessagesPaused":false,"agentMessageChannels":{}});
         if let Some(values) = stored["settings"].as_object() {
             for (key, value) in values {
                 if settings.get(key).is_some() {
@@ -251,6 +254,7 @@ impl AgentHudCore {
             conversation_awaiting: HashMap::new(),
             workbuddy_metering: Default::default(),
             session_rows: Default::default(),
+            messages: Default::default(),
         }
     }
 
@@ -480,6 +484,15 @@ impl AgentHudCore {
             }
             "sessions" => self.sessions(params),
             "session_detail" => self.session_detail(params),
+            "message_send" => self.message_send(params),
+            "message_inbox" => self.message_inbox(params),
+            "message_claim" => self.message_claim(params),
+            "message_ack" => self.message_ack(params),
+            "message_reply" => self.message_reply(params),
+            "message_thread" => self.message_thread(params),
+            "message_channels" => self.message_channels(params),
+            "message_action" => self.message_action(params),
+            "messages" => self.message_page(params),
             _ => Err(format!("{method} is not supported by the local runtime")),
         }
     }
