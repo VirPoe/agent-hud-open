@@ -29,11 +29,20 @@ pub(super) fn inbox(
     viewer: &Viewer,
     query: &InboxQuery,
     now: i64,
-) -> Result<(Vec<Value>, Option<String>, i64), String> {
+) -> Result<(Vec<Value>, Option<String>, i64, i64), String> {
     let session = viewer.session.unwrap_or("");
     let unread: i64 = db
         .query_row(
             &format!("SELECT count(*) FROM agent_message_recipient r WHERE {VISIBLE} AND r.state='delivered'"),
+            params![viewer.agent, session],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    // A message waiting for the person is not the recipient's to read: it is
+    // counted here so the tool can say so, and its words stay out of the items.
+    let held: i64 = db
+        .query_row(
+            &format!("SELECT count(*) FROM agent_message_recipient r WHERE {VISIBLE} AND r.state='held'"),
             params![viewer.agent, session],
             |row| row.get(0),
         )
@@ -50,7 +59,7 @@ pub(super) fn inbox(
                 r.to_kind,r.to_value,r.to_agent,r.to_session,r.state
              FROM agent_message m JOIN agent_message_recipient r ON r.message_id=m.id
              WHERE {VISIBLE}
-               AND r.state<>'expired'
+               AND r.state IN ('delivered','claimed','read','replied','completed')
                AND (?3=0 OR r.state='delivered')
                AND (?4 IS NULL OR m.thread_id=?4)
                AND (?5 IS NULL OR m.created_at_ms<?5 OR (m.created_at_ms=?5 AND m.id<?6))
@@ -136,8 +145,17 @@ pub(super) fn inbox(
     if items.len() < query.limit {
         next_cursor = None;
     }
-    Ok((items, next_cursor, unread))
+    Ok((items, next_cursor, unread, held))
 }
+
+/// One message a caller may see in a thread: its own, or one it was handed and
+/// may already read. A message still waiting for the person, or addressed to
+/// the person, is not part of that view even when the caller is in the thread.
+const THREAD_ITEM: &str = "m.from_agent=?1 OR EXISTS(
+    SELECT 1 FROM agent_message_recipient r WHERE r.message_id=m.id
+      AND r.to_kind<>'user' AND r.to_agent=?1
+      AND (r.to_session IS NULL OR r.to_session=?2)
+      AND r.state IN ('delivered','claimed','read','replied','completed'))";
 
 pub(super) fn thread(
     db: &Connection,
@@ -147,16 +165,18 @@ pub(super) fn thread(
     cursor: Option<&str>,
     include_body: bool,
 ) -> Result<Vec<Value>, String> {
-    if let Some(viewer) = viewer {
-        let session = viewer.session.unwrap_or("");
+    let (agent, session, scoped) = match viewer {
+        Some(viewer) => (viewer.agent, viewer.session.unwrap_or(""), true),
+        None => ("", "", false),
+    };
+    if scoped {
         let visible: Option<i64> = db
             .query_row(
-                "SELECT 1 FROM agent_message m
-                 LEFT JOIN agent_message_recipient r ON r.message_id=m.id
-                 WHERE m.thread_id=?1
-                   AND (m.from_agent=?2 OR (r.to_agent=?2 AND (r.to_session IS NULL OR r.to_session=?3)))
-                 LIMIT 1",
-                params![thread_id, viewer.agent, session],
+                &format!(
+                    "SELECT 1 FROM agent_message m
+                     WHERE m.thread_id=?3 AND ({THREAD_ITEM}) LIMIT 1"
+                ),
+                params![agent, session, thread_id],
                 |row| row.get(0),
             )
             .ok();
@@ -172,18 +192,27 @@ pub(super) fn thread(
         .map(|(at, id)| (Some(at), Some(id)))
         .unwrap_or((None, None));
     let mut statement = db
-        .prepare(
-            "SELECT id,thread_id,reply_to,kind,from_agent,from_session,from_turn,body,
-                created_at_ms,expires_at_ms,reply_by_ms,state
-             FROM agent_message
-             WHERE thread_id=?1
-               AND (?2 IS NULL OR created_at_ms>?2 OR (created_at_ms=?2 AND id>?3))
-             ORDER BY created_at_ms ASC, id ASC LIMIT ?4",
-        )
+        .prepare(&format!(
+            "SELECT m.id,m.thread_id,m.reply_to,m.kind,m.from_agent,m.from_session,m.from_turn,
+                m.body,m.created_at_ms,m.expires_at_ms,m.reply_by_ms,m.state
+             FROM agent_message m
+             WHERE m.thread_id=?3
+               AND (?4 IS NULL OR m.created_at_ms>?4 OR (m.created_at_ms=?4 AND m.id>?5))
+               AND (?6=0 OR {THREAD_ITEM})
+             ORDER BY m.created_at_ms ASC, m.id ASC LIMIT ?7"
+        ))
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map(
-            params![thread_id, cursor_at, cursor_id, limit as i64],
+            params![
+                agent,
+                session,
+                thread_id,
+                cursor_at,
+                cursor_id,
+                i64::from(scoped),
+                limit as i64
+            ],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -241,12 +270,13 @@ pub(super) fn thread(
 
 /// The person's page: every message, newest first, with its recipients. Not a
 /// participant's inbox, so it shows what is held and what was addressed to the
-/// person too.
+/// person too; `held_only` is the approval queue.
 pub(super) fn page(
     db: &Connection,
     limit: usize,
     cursor: Option<&str>,
     thread: Option<&str>,
+    held_only: bool,
 ) -> Result<(Vec<Value>, Option<String>), String> {
     let (cursor_at, cursor_id) = cursor
         .and_then(parse_cursor)
@@ -259,11 +289,22 @@ pub(super) fn page(
              FROM agent_message
              WHERE (?1 IS NULL OR thread_id=?1)
                AND (?2 IS NULL OR created_at_ms<?2 OR (created_at_ms=?2 AND id<?3))
+               AND (?5=0 OR EXISTS(
+                    SELECT 1 FROM agent_message_recipient r
+                    WHERE r.message_id=agent_message.id AND r.state='held'))
              ORDER BY created_at_ms DESC, id DESC LIMIT ?4",
         )
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map(params![thread, cursor_at, cursor_id, limit as i64], |row| {
+        .query_map(
+            params![
+                thread,
+                cursor_at,
+                cursor_id,
+                limit as i64,
+                i64::from(held_only)
+            ],
+            |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -413,8 +454,16 @@ fn actions(kind: &str, state: &str) -> Vec<&'static str> {
 }
 
 /// The bounded section the snapshot carries: counts for marks and settings,
-/// and the five newest messages with their text cut to 200 characters.
-pub(super) fn snapshot(db: &Connection, revision: u64, paused: bool) -> Value {
+/// and the five newest messages with their text cut to 200 characters. Off,
+/// or waiting for the person, or addressed to the person: no section, no words.
+pub(super) fn snapshot(db: &Connection, revision: u64, paused: bool, enabled: bool) -> Value {
+    let empty = || {
+        json!({"revision":revision,"unread":0,"held":0,"byAgent":{},
+            "latest":[],"paused":paused})
+    };
+    if !enabled {
+        return empty();
+    }
     let unread = count(
         db,
         "SELECT count(*) FROM agent_message_recipient WHERE state='delivered'",
@@ -430,10 +479,7 @@ pub(super) fn snapshot(db: &Connection, revision: u64, paused: bool) -> Value {
          GROUP BY to_agent",
     ) {
         Ok(statement) => statement,
-        Err(_) => {
-            return json!({"revision":revision,"unread":unread,"held":held,
-                "byAgent":by_agent,"latest":[],"paused":paused})
-        }
+        Err(_) => return empty(),
     };
     if let Ok(rows) = statement.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -445,7 +491,11 @@ pub(super) fn snapshot(db: &Connection, revision: u64, paused: bool) -> Value {
     let mut latest = Vec::new();
     if let Ok(mut statement) = db.prepare(
         "SELECT id,thread_id,kind,from_agent,from_session,body,created_at_ms,expires_at_ms,state
-         FROM agent_message ORDER BY created_at_ms DESC, id DESC LIMIT 5",
+         FROM agent_message m
+         WHERE m.state<>'held'
+           AND EXISTS(SELECT 1 FROM agent_message_recipient r
+                      WHERE r.message_id=m.id AND r.to_kind<>'user')
+         ORDER BY created_at_ms DESC, id DESC LIMIT 5",
     ) {
         if let Ok(rows) = statement.query_map([], |row| {
             Ok((

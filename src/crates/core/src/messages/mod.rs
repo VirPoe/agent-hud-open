@@ -648,7 +648,7 @@ impl Hub {
                 .as_u64()
                 .map(|limit| limit.clamp(1, 20) as usize)
                 .unwrap_or(20),
-            cursor: params["cursor"].as_str(),
+            cursor: params["after"].as_str(),
             include_body: params["includeBody"].as_bool().unwrap_or(true),
             unread_only: params["unreadOnly"].as_bool().unwrap_or(true),
         };
@@ -656,11 +656,20 @@ impl Hub {
             agent: &viewer.agent,
             session: viewer.session.as_deref(),
         };
-        let (items, next_cursor, unread) = view::inbox(ledger.db, &viewer, &query, ledger.now)?;
+        let (items, next_cursor, unread, held) =
+            view::inbox(ledger.db, &viewer, &query, ledger.now)?;
         if !items.is_empty() {
             self.bump();
         }
-        Ok(json!({"items":items,"nextCursor":next_cursor,"unread":unread}))
+        Ok(json!({"items":items,"nextCursor":next_cursor,"unread":unread,"held":held,
+            "notice":if held>0 {
+                Some(text(
+                    "有消息在等待用户的批准，批准前不会交给收件方。",
+                    "Messages are waiting for the person's approval; they are not handed over before it.",
+                ))
+            } else {
+                None
+            }}))
     }
 
     pub(crate) fn claim(
@@ -704,17 +713,30 @@ impl Hub {
             _ => {}
         }
         let claimed = viewer.identity();
-        ledger
+        // The claim, the message's aggregate state and its audit row move
+        // together, and the state guard keeps a second caller out even if the
+        // ledger ever gains another connection.
+        let transaction = ledger
             .db
+            .unchecked_transaction()
+            .map_err(|error| error.to_string())?;
+        let updated = transaction
             .execute(
                 "UPDATE agent_message_recipient SET state='claimed',claimed_by=?4,claimed_at_ms=?5
-                 WHERE message_id=?1 AND to_kind=?2 AND to_value=?3",
+                 WHERE message_id=?1 AND to_kind=?2 AND to_value=?3
+                   AND state IN ('delivered','read')",
                 rusqlite::params![id, to_kind, to_value, claimed, ledger.now],
             )
             .map_err(|error| error.to_string())?;
-        store::refresh_message_state(ledger.db, id).map_err(|error| error.to_string())?;
+        if updated != 1 {
+            return Err(text(
+                "这条消息已不在可认领的状态",
+                "This message is no longer available to claim",
+            ));
+        }
+        store::refresh_message_state(&transaction, id).map_err(|error| error.to_string())?;
         store::audit(
-            ledger.db,
+            &transaction,
             ledger.now,
             "agent",
             &viewer.agent,
@@ -723,6 +745,7 @@ impl Hub {
             &json!({"by":claimed}),
         )
         .map_err(|error| error.to_string())?;
+        transaction.commit().map_err(|error| error.to_string())?;
         self.bump();
         Ok(json!({
             "id":id,"threadId":message.thread_id,"kind":message.kind,"state":CLAIMED,
@@ -788,13 +811,16 @@ impl Hub {
                 "UPDATE agent_message_recipient SET state='read',read_at_ms=?4
                  WHERE message_id=?1 AND to_kind=?2 AND to_value=?3"
             };
-            ledger
+            let transaction = ledger
                 .db
+                .unchecked_transaction()
+                .map_err(|error| error.to_string())?;
+            transaction
                 .execute(sql, rusqlite::params![id, to_kind, to_value, ledger.now])
                 .map_err(|error| error.to_string())?;
-            store::refresh_message_state(ledger.db, id).map_err(|error| error.to_string())?;
+            store::refresh_message_state(&transaction, id).map_err(|error| error.to_string())?;
             store::audit(
-                ledger.db,
+                &transaction,
                 ledger.now,
                 "agent",
                 &viewer.agent,
@@ -803,6 +829,7 @@ impl Hub {
                 &json!({"to":next}),
             )
             .map_err(|error| error.to_string())?;
+            transaction.commit().map_err(|error| error.to_string())?;
             self.bump();
         }
         // A completion's words go back to the sender as a reply, so the
@@ -864,17 +891,24 @@ impl Hub {
         }
         let result = self.send(ledger, viewer, &send)?;
         if result["refused"] != true && result["state"] != HELD {
-            ledger
+            // The reply is already stored; marking the original answered and
+            // recording it move together, so a failure cannot leave the
+            // reply sent with the original still looking open.
+            let transaction = ledger
                 .db
+                .unchecked_transaction()
+                .map_err(|error| error.to_string())?;
+            transaction
                 .execute(
                     "UPDATE agent_message_recipient SET state='replied',replied_at_ms=?4
                      WHERE message_id=?1 AND to_kind=?2 AND to_value=?3",
                     rusqlite::params![reply_to, to_kind, to_value, ledger.now],
                 )
                 .map_err(|error| error.to_string())?;
-            store::refresh_message_state(ledger.db, reply_to).map_err(|error| error.to_string())?;
+            store::refresh_message_state(&transaction, reply_to)
+                .map_err(|error| error.to_string())?;
             store::audit(
-                ledger.db,
+                &transaction,
                 ledger.now,
                 "agent",
                 &viewer.agent,
@@ -883,6 +917,7 @@ impl Hub {
                 &json!({"id":result["id"]}),
             )
             .map_err(|error| error.to_string())?;
+            transaction.commit().map_err(|error| error.to_string())?;
             self.bump();
         }
         Ok(result)
@@ -908,7 +943,7 @@ impl Hub {
             viewer.as_ref(),
             thread_id,
             limit,
-            params["cursor"].as_str(),
+            params["after"].as_str(),
             params["includeBody"].as_bool().unwrap_or(true),
         )?;
         Ok(json!({"threadId":thread_id,"items":items}))
@@ -953,11 +988,15 @@ impl Hub {
                     REJECTED
                 };
                 let targets = recipients_of(ledger.db, id)?;
+                let transaction = ledger
+                    .db
+                    .unchecked_transaction()
+                    .map_err(|error| error.to_string())?;
                 for (to_agent, _) in &targets {
                     if action == "approve" {
                         if params["always"] == true {
                             store::set_permission(
-                                ledger.db,
+                                &transaction,
                                 &message.from_agent,
                                 to_agent,
                                 "allow",
@@ -967,7 +1006,7 @@ impl Hub {
                         }
                     } else {
                         store::set_permission(
-                            ledger.db,
+                            &transaction,
                             &message.from_agent,
                             to_agent,
                             "deny",
@@ -976,17 +1015,17 @@ impl Hub {
                         .map_err(|error| error.to_string())?;
                     }
                 }
-                ledger
-                    .db
+                let changed = transaction
                     .execute(
                         "UPDATE agent_message_recipient SET state=?2,delivered_at_ms=coalesce(delivered_at_ms,?3)
                          WHERE message_id=?1 AND state='held'",
                         rusqlite::params![id, next, now],
                     )
                     .map_err(|error| error.to_string())?;
-                store::refresh_message_state(ledger.db, id).map_err(|error| error.to_string())?;
+                store::refresh_message_state(&transaction, id)
+                    .map_err(|error| error.to_string())?;
                 store::audit(
-                    ledger.db,
+                    &transaction,
                     now,
                     "user",
                     "user",
@@ -996,9 +1035,10 @@ impl Hub {
                         "reject"
                     },
                     Some(id),
-                    &json!({"always":params["always"] == true}),
+                    &json!({"always":params["always"] == true,"changed":changed}),
                 )
                 .map_err(|error| error.to_string())?;
+                transaction.commit().map_err(|error| error.to_string())?;
                 if action == "reject" {
                     let mut state = self.lock();
                     for (to_agent, _) in &targets {
@@ -1014,7 +1054,87 @@ impl Hub {
                     }
                 }
                 self.bump();
-                Ok(json!({"messageId":id,"state":next}))
+                Ok(json!({"messageId":id,"state":next,"changed":changed}))
+            }
+            // The person's own messages are the only rows these two touch: a
+            // delivered row in an agent's inbox stays unread until that agent
+            // reads it.
+            "read" => {
+                let id = required_str(params, "messageId")?;
+                let transaction = ledger
+                    .db
+                    .unchecked_transaction()
+                    .map_err(|error| error.to_string())?;
+                let changed = transaction
+                    .execute(
+                        "UPDATE agent_message_recipient SET state='read',read_at_ms=?2
+                         WHERE message_id=?1 AND to_kind='user' AND state='delivered'",
+                        rusqlite::params![id, now],
+                    )
+                    .map_err(|error| error.to_string())?;
+                store::refresh_message_state(&transaction, id)
+                    .map_err(|error| error.to_string())?;
+                store::audit(
+                    &transaction,
+                    now,
+                    "user",
+                    "user",
+                    "read",
+                    Some(id),
+                    &json!({"changed":changed}),
+                )
+                .map_err(|error| error.to_string())?;
+                transaction.commit().map_err(|error| error.to_string())?;
+                if changed > 0 {
+                    self.bump();
+                }
+                Ok(json!({"messageId":id,"state":READ,"changed":changed}))
+            }
+            "read_all" => {
+                let ids: Vec<String> = {
+                    let mut statement = ledger
+                        .db
+                        .prepare(
+                            "SELECT DISTINCT message_id FROM agent_message_recipient
+                             WHERE to_kind='user' AND state='delivered'",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    let rows = statement
+                        .query_map([], |row| row.get::<_, String>(0))
+                        .map_err(|error| error.to_string())?;
+                    rows.filter_map(Result::ok).collect()
+                };
+                if ids.is_empty() {
+                    return Ok(json!({"read":0}));
+                }
+                let transaction = ledger
+                    .db
+                    .unchecked_transaction()
+                    .map_err(|error| error.to_string())?;
+                let changed = transaction
+                    .execute(
+                        "UPDATE agent_message_recipient SET state='read',read_at_ms=?1
+                         WHERE to_kind='user' AND state='delivered'",
+                        rusqlite::params![now],
+                    )
+                    .map_err(|error| error.to_string())?;
+                for id in &ids {
+                    store::refresh_message_state(&transaction, id)
+                        .map_err(|error| error.to_string())?;
+                }
+                store::audit(
+                    &transaction,
+                    now,
+                    "user",
+                    "user",
+                    "read",
+                    None,
+                    &json!({"all":true,"changed":changed}),
+                )
+                .map_err(|error| error.to_string())?;
+                transaction.commit().map_err(|error| error.to_string())?;
+                self.bump();
+                Ok(json!({"read":changed}))
             }
             "revoke_permission" => {
                 let from = required_str(params, "fromAgent")?;
@@ -1034,7 +1154,7 @@ impl Hub {
                 Ok(json!({"fromAgent":from,"toAgent":to,"policy":"ask"}))
             }
             other => Err(format!(
-                "{other} is not a message action; use approve, reject or revoke_permission"
+                "{other} is not a message action; use approve, reject, read, read_all or revoke_permission"
             )),
         }
     }
@@ -1047,14 +1167,15 @@ impl Hub {
         let (items, next_cursor) = view::page(
             ledger.db,
             limit,
-            params["cursor"].as_str(),
+            params["after"].as_str(),
             params["threadId"].as_str(),
+            params["heldOnly"] == true,
         )?;
         Ok(json!({"items":items,"nextCursor":next_cursor}))
     }
 
-    pub(crate) fn snapshot(&self, db: &Connection, paused: bool) -> Value {
-        view::snapshot(db, self.revision(), paused)
+    pub(crate) fn snapshot(&self, db: &Connection, paused: bool, enabled: bool) -> Value {
+        view::snapshot(db, self.revision(), paused, enabled)
     }
 
     /// Expiries and lapsed claims are deadlines, not a poll: the collector
@@ -1157,8 +1278,14 @@ impl Hub {
         }
         let purged = db
             .execute(
+                // A body is cleared once no recipient can still act on it; the
+                // aggregate state is not consulted, so a mixed expiry and reply
+                // cannot keep a body past its promise.
                 "UPDATE agent_message SET body='{\"purged\":true}'
-                 WHERE created_at_ms<?1 AND state IN ('expired','rejected','replied','completed')",
+                 WHERE created_at_ms<?1 AND NOT EXISTS(
+                    SELECT 1 FROM agent_message_recipient r
+                    WHERE r.message_id=agent_message.id
+                      AND r.state IN ('queued','held','delivered','claimed','read'))",
                 rusqlite::params![now - 30 * DAY],
             )
             .unwrap_or(0);
@@ -1182,38 +1309,43 @@ impl Hub {
     }
 }
 
-/// The message state that follows its recipients' states.
+/// The message state that follows its recipients' states. Any recipient still
+/// able to act keeps the message open; once every recipient is finished it is
+/// answered, refused, or, when any of them expired, expired.
 pub(crate) fn aggregate(states: &[String]) -> String {
     if states.is_empty() {
         return DELIVERED.into();
     }
     let all = |list: &[&str]| states.iter().all(|state| list.contains(&state.as_str()));
     let any = |want: &str| states.iter().any(|state| state == want);
-    if all(&[REJECTED]) {
-        return REJECTED.into();
-    }
     if any(HELD) {
         return HELD.into();
-    }
-    if all(&[REPLIED, COMPLETED]) {
-        return if any(REPLIED) { REPLIED } else { COMPLETED }.into();
-    }
-    if all(&[EXPIRED, REJECTED]) {
-        return EXPIRED.into();
-    }
-    if any(CLAIMED) {
-        return CLAIMED.into();
-    }
-    if all(&[READ, REPLIED, COMPLETED]) {
-        return READ.into();
-    }
-    if any(DELIVERED) {
-        return DELIVERED.into();
     }
     if any(QUEUED) {
         return QUEUED.into();
     }
-    DELIVERED.into()
+    if any(CLAIMED) {
+        return CLAIMED.into();
+    }
+    if any(DELIVERED) {
+        return DELIVERED.into();
+    }
+    if any(READ) {
+        return READ.into();
+    }
+    if any(EXPIRED) {
+        return EXPIRED.into();
+    }
+    if all(&[REJECTED]) {
+        return REJECTED.into();
+    }
+    if all(&[COMPLETED]) {
+        return COMPLETED.into();
+    }
+    if any(REPLIED) || any(COMPLETED) {
+        return REPLIED.into();
+    }
+    REJECTED.into()
 }
 
 /// ISO 8601 for a ledger time, as the snapshot and tools show it.
@@ -1553,8 +1685,8 @@ impl AgentHudCore {
             return Ok(());
         }
         Err(text(
-            "Agent 消息总开关已关闭。请在 Agent HUD 设置中打开“Agent 消息”，再使用消息工具。",
-            "Agent messages are off. Turn on \"Agent messages\" in Agent HUD's settings, then use the message tools.",
+            "Agent 消息总开关已关闭。请在 Agent HUD 设置 → 智能体工具中打开“Agent 消息”，再使用消息工具。",
+            "Agent messages are off. Turn on \"Agent messages\" in Agent HUD's Settings under Agent tools, then use the message tools.",
         ))
     }
 
@@ -1740,8 +1872,9 @@ impl AgentHudCore {
 
     pub(crate) fn messages_section(&self, db: Option<&Connection>) -> Value {
         let paused = self.settings["agentMessagesPaused"] == true;
+        let enabled = self.settings["agentMessages"] == true;
         match db {
-            Some(db) => self.messages.snapshot(db, paused),
+            Some(db) => self.messages.snapshot(db, paused, enabled),
             None => json!({"revision":0,"unread":0,"held":0,"byAgent":{},
                 "latest":[],"paused":paused}),
         }

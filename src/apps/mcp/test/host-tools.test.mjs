@@ -305,7 +305,11 @@ test("the seven message tools are listed and carry the calling session", async (
       );
     const reader = tools.find((item) => item.name === "hud_message_inbox");
     const writer = tools.find((item) => item.name === "hud_message_send");
-    assert.equal(reader.annotations.readOnlyHint, true);
+    assert.equal(
+      reader.annotations.readOnlyHint,
+      false,
+      "reading an inbox consumes it",
+    );
     assert.equal(writer.annotations.readOnlyHint, false);
     assert.equal(
       tools.find((item) => item.name === "hud_message_ack").annotations

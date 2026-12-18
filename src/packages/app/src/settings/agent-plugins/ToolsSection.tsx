@@ -5,10 +5,11 @@ import type { Snapshot } from "@agent-hud/protocol";
 import { Section, type Text } from "../SettingsPrimitives";
 import { ToolSwitchRow } from "./rows";
 import type { AgentPluginContext, AgentPluginItem } from "./types";
-import type { HudTools } from "./use-status";
+import type { AgentMessages, HudTools } from "./use-status";
 
 export function ToolsSection({
   tools,
+  messages,
   groups,
   snapshot,
   request,
@@ -16,6 +17,7 @@ export function ToolsSection({
   t,
 }: {
   tools: HudTools;
+  messages: AgentMessages;
   groups: AgentPluginItem[];
   snapshot: Snapshot;
   request: AgentPluginContext["request"];
@@ -36,6 +38,20 @@ export function ToolsSection({
         unavailable={unavailable ? t(...unavailable) : null}
         error={tools.error ?? (problem ? t(...problem) : null)}
         onChange={(value) => void tools.set(value)}
+      />
+      <ToolSwitchRow
+        title={t("Let agents message each other", "允许智能体互相发消息")}
+        description={t(
+          "A pull-based inbox in the same ledger. A first contact, every broadcast and every paused message waits for your approval.",
+          "同一本账本里的拉取式收件箱。首次联系、所有广播与暂停期间的消息都会先等你批准。",
+        )}
+        checked={messages.on}
+        pending={messages.pending}
+        unavailable={
+          messages.unavailable ? t(...messages.unavailable) : null
+        }
+        error={messages.error}
+        onChange={(value) => void messages.set(value)}
       />
       {groups.map((item) => (
         <Fragment key={item.id}>
