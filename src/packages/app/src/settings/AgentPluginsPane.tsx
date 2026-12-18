@@ -23,6 +23,7 @@ import {
 import { DetailsSection } from "./agent-plugins/DetailsSection";
 import { HooksSection } from "./agent-plugins/HooksSection";
 import { ToolsSection } from "./agent-plugins/ToolsSection";
+import { AgentMessagesSettings } from "./AgentMessagesSettings";
 import {
   knownClients,
   nativeClients,
@@ -174,6 +175,7 @@ export function AgentPluginsPane({
           active={active}
           t={t}
         />
+        <AgentMessagesSettings snapshot={snapshot} action={action} t={t} />
         <DetailsSection
           snapshot={snapshot}
           clients={mcp.status}

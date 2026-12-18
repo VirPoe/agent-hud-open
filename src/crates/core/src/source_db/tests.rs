@@ -23,10 +23,18 @@ fn source(root: &Path) -> Connection {
     db
 }
 
+/// A time inside the usage ledger's retention window: calls older than 31 days
+/// are not written to it, so a fixed past date would leave a session whose log
+/// still counts tokens (its total) with no calls to list.
+fn recent() -> i64 {
+    chrono::Utc::now().timestamp_millis() - 60_000
+}
+
 fn message(input: u64, output: u64) -> String {
+    let created = recent();
     json!({
         "role":"assistant",
-        "time":{"created":1_792_470_000_000i64,"completed":1_792_470_001_000i64},
+        "time":{"created":created,"completed":created + 1_000},
         "modelID":"gpt-5","providerID":"openai",
         "tokens":{"input":input,"output":output}
     })
@@ -158,7 +166,7 @@ fn opencode_rebuilds_an_old_reader_checkpoint_without_a_source_change() {
     session.count_source(
         "opencode:old".into(),
         "gpt-5#openai",
-        1_792_470_000_000,
+        recent(),
         Usage {
             input: 10,
             output: 1,

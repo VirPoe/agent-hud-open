@@ -286,7 +286,8 @@ impl Runtime {
     /// or applying a newly completed account job as a side effect of an MCP call.
     pub fn local_query(&mut self, method: &str, params: Value) -> Result<Value, String> {
         match method {
-            "statistics" | "session_detail" | "sessions" | "usage_buckets" => {
+            "statistics" | "session_detail" | "sessions" | "usage_buckets" | "messages"
+            | "message_inbox" | "message_thread" | "message_channels" => {
                 self.core.request(method, params)
             }
             _ => Err("This operation is not a local cached query".into()),
@@ -341,6 +342,23 @@ impl Runtime {
             return Ok(json!({"opened":true,"action":"reveal_transcript"}));
         }
         if method == "answer_request" {
+            return self.core.request(method, params);
+        }
+        // Messages are answered from the ledger alone. Returning here keeps a
+        // send or an inbox read from also consuming the collector's file
+        // events and applying an account job as an incidental side effect.
+        if matches!(
+            method,
+            "message_send"
+                | "message_inbox"
+                | "message_claim"
+                | "message_ack"
+                | "message_reply"
+                | "message_thread"
+                | "message_channels"
+                | "message_action"
+                | "messages"
+        ) {
             return self.core.request(method, params);
         }
         if method == "antigravity_cli_status" {

@@ -135,6 +135,9 @@ impl crate::AgentHudCore {
             | "clientHooks"
             | "launchAtLogin"
             | "hudVisible"
+            | "agentMessages"
+            | "agentMessagesBroadcast"
+            | "agentMessagesPaused"
                 if value.is_boolean() => {}
             "approvalWaitMinutes"
                 if value
@@ -178,6 +181,32 @@ impl crate::AgentHudCore {
                             !host.is_empty()
                                 && host.len() <= 260
                                 && matches!(kind.as_str(), Some("model" | "gateway"))
+                        })
+                }) => {}
+            // The channels a broadcast may address: a name and the agents
+            // subscribed to it. Nothing here sends anything by itself.
+            "agentMessageChannels"
+                if value.as_object().is_some_and(|channels| {
+                    channels.len() <= 32
+                        && channels.iter().all(|(name, agents)| {
+                            !name.is_empty()
+                                && name.len() <= 64
+                                && name.chars().all(|c| {
+                                    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')
+                                })
+                                && agents.as_array().is_some_and(|agents| {
+                                    agents.len() <= 20
+                                        && agents.iter().all(|agent| {
+                                            agent.as_str().is_some_and(|agent| {
+                                                !agent.is_empty()
+                                                    && agent.len() <= 64
+                                                    && agent.chars().all(|c| {
+                                                        c.is_ascii_alphanumeric()
+                                                            || matches!(c, '-' | '_' | '.')
+                                                    })
+                                            })
+                                        })
+                                })
                         })
                 }) => {}
             // The relay addresses whose balance may be read with the key the

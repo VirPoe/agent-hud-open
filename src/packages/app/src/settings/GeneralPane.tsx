@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Menu,
   Notice,
@@ -12,8 +12,7 @@ import {
   useText,
   type SettingsPaneProps,
 } from "./SettingsPrimitives";
-
-type Failure = { key: string; message: string };
+import { createSaveQueue, type SaveFailure } from "./save-queue";
 
 const appearanceKeys = ["appearance", "appearanceFollowsScreen", "language"];
 const usageKeys = ["quotaDisplay"];
@@ -27,27 +26,24 @@ export function GeneralPane({ snapshot, action }: SettingsPaneProps) {
       );
   }, []);
   const t = useText(snapshot);
-  const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<Failure | null>(null);
+  const [failure, setFailure] = useState<SaveFailure | null>(null);
+  // The pane's action is made anew on every render; the queue outlives it and
+  // calls the current one, so a change waiting its turn is never dropped.
+  const latestAction = useRef(action);
+  useEffect(() => {
+    latestAction.current = action;
+  }, [action]);
+  const [saves] = useState(() =>
+    createSaveQueue(
+      (key, value) => latestAction.current("set_setting", { key, value }),
+      setFailure,
+    ),
+  );
 
-  /** One save at a time; a failure shows in the card of the setting that
-   * failed. */
-  const save = async (key: string, value: unknown) => {
-    if (pending) return;
-    setPending(true);
-    setFailure(null);
-    try {
-      await action("set_setting", { key, value });
-    } catch (error) {
-      setFailure({
-        key,
-        message: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      setPending(false);
-    }
-  };
-  const setting = (key: string) => (value: unknown) => void save(key, value);
+  /** Saves queue behind the one running, so a change made during a save is
+   * still applied; a setting touched again keeps its last value. A failure
+   * shows in the card of the setting that failed. */
+  const setting = (key: string) => (value: unknown) => saves.push(key, value);
   const problem = (keys: string[]) =>
     failure && keys.includes(failure.key) ? (
       <Notice tone="error">{failure.message}</Notice>
@@ -150,7 +146,7 @@ export function GeneralPane({ snapshot, action }: SettingsPaneProps) {
         <ToggleRow
           title={t("Launch at login", "登录时启动")}
           checked={login?.enabled ?? settings.launchAtLogin}
-          disabled={pending || !login?.supported}
+          disabled={!login?.supported}
           reason={loginReason}
           change={setting("launchAtLogin")}
         />

@@ -250,6 +250,7 @@ impl Service {
             app.clone(),
             Arc::downgrade(&backend),
             tools_directory,
+            Arc::clone(&wake),
         ));
         backend
             .lock()
@@ -593,6 +594,9 @@ async fn native_request(
         let result=backend.request(&app,&method,params);
         // A newly enabled client's logs are read by the next collection pass.
         if result.is_ok() && method=="set_provider" {wake_collector(&wake, DATA);}
+        // A message action changes the snapshot's message section; the
+        // collector's request turn republishes it.
+        if result.is_ok() && method.starts_with("message_") {wake_collector(&wake, REQUEST);}
         if result.is_ok(){if let Some(key)=edited{if let Some(view)=app.state::<presentation::Presentation>().manual_app_edit(&key){coordinator::presentation_changed(&app,&view);}}}
         result
     })
@@ -841,6 +845,10 @@ pub fn run_with_options(
     options: HostOptions,
 ) {
     let arguments = std::env::args().collect::<Vec<_>>();
+    // The relay and hook subprocesses leave from the entries below, so the
+    // system's language must be told before them; a GUI process only reads it
+    // when Core follows the Language setting at its first snapshot.
+    agent_hud_runtime::l10n::set_system_chinese(shell::system_prefers_chinese());
     if let Some(status) = cli::entry(&arguments) {
         std::process::exit(status);
     }
@@ -855,7 +863,6 @@ pub fn run_with_options(
             std::process::exit(2);
         }
     };
-    agent_hud_runtime::l10n::set_system_chinese(shell::system_prefers_chinese());
     let instance = if demo {
         None
     } else {

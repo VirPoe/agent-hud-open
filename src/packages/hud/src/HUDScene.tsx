@@ -1008,6 +1008,7 @@ export function HUDScene({
               sender={sender}
               focusedVendor={focusedVendor}
               botDirections={botDirections}
+              messagesByAgent={snapshot.agentMessages?.byAgent}
               dockMemory={dockMemory}
               nativePointer={nativePointer}
               reduceMotion={reduceMotion}
