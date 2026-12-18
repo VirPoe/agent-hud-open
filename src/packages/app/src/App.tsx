@@ -294,7 +294,7 @@ function AppContent({
   extensionPages = [],
   agentPlugins = [],
   productName = "Agent HUD",
-  version = "0.1.0",
+  version = "1.0.0",
 }: AppProps) {
   const allPages = useMemo(
     () => sidebarPages(extensionPages),

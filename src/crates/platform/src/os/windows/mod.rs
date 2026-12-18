@@ -65,8 +65,26 @@ pub(crate) fn application_installed(home: &Path, env: &Environment, name: &str) 
     .iter()
     .any(|dir| dir.join(name).is_dir())
 }
-pub(crate) fn registered_bundle(_id: &str) -> bool {
-    false
+/// Whether the desktop application this identifier names is installed.
+///
+/// Windows has no bundle registry: the application names its agents give are
+/// looked for in the folders their installers use.
+pub(crate) fn registered_bundle(id: &str) -> bool {
+    let Ok(home) = home_dir() else {
+        return false;
+    };
+    let env: Environment = std::env::vars().collect();
+    agent_hud_agents::ALL
+        .iter()
+        .filter(|agent| {
+            agent
+                .discovery
+                .bundles
+                .iter()
+                .any(|bundle| *bundle == id)
+        })
+        .flat_map(|agent| agent.discovery.apps.iter())
+        .any(|name| application_installed(&home, &env, name))
 }
 pub(crate) fn executable_dirs(home: &Path, env: &Environment) -> Vec<PathBuf> {
     let mut dirs = path_entries(env);

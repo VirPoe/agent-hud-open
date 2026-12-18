@@ -288,7 +288,7 @@ const proposal = z
   })
   .strict();
 serveStdio(() => {
-  const server = new McpServer({ name: "agent-hud", version: "0.1.0" });
+  const server = new McpServer({ name: "agent-hud", version: "1.0.0" });
   server.registerTool(
     "get_hud",
     {

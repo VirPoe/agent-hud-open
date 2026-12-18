@@ -3,11 +3,25 @@
   "identifier": "app.agenthud.windows",
   "bundle": {
     "targets": ["nsis"],
+    "publisher": "Agent HUD",
+    "copyright": "Copyright © 2026 Agent HUD contributors",
+    "shortDescription": "Quota, usage, sessions and approvals for every coding agent.",
+    "longDescription": "Agent HUD gathers the quotas, token usage, sessions, approvals and questions of Claude Code, Codex, DeepSeek Harness, Cursor, Copilot and the other clients it supports into one HUD on the desktop, with menus in the notification area and a remote view on your phone.",
+    "homepage": "https://agenthud.app",
+    "category": "DeveloperTool",
+    "licenseFile": "../../../../LICENSE",
     "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": {
-        "installMode": "currentUser"
-      },
-      "webviewInstallMode": { "type": "downloadBootstrapper" }
+        "installMode": "currentUser",
+        "languages": ["English", "SimpChinese"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "windows/installer-hooks.nsh",
+        "startMenuFolder": "Agent HUD",
+        "compression": "lzma",
+        "minimumWebview2Version": "109.0.1518.0"
+      }
     }
   }
 }
