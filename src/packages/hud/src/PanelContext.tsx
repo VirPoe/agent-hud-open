@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import type {
+  AgentMessageAction,
   Session,
   SourcePreferences,
   SessionsQuery,
@@ -31,6 +32,10 @@ export interface PanelServices {
   openSession?(session: Session): void | Promise<boolean | void>;
   /** Settings, on the page with this id, such as "agent-plugins". */
   openSettingsPage?(page: string): void;
+  /** The Messages page, where held messages are approved and threads read. */
+  openMessages?(): void;
+  /** Approve, reject or pause the message channel from a HUD card. */
+  messageAction?(action: AgentMessageAction): Promise<unknown>;
   sources?: Record<string, SourcePreferences>;
   draft?: {
     unsaved: boolean;

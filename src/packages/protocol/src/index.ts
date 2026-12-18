@@ -439,6 +439,146 @@ export interface RequestDelivery {
   reason: string | null;
   at: string;
 }
+/** The kinds a cross-Agent message can take (design: note, request, reply,
+ * handoff, broadcast). Kind is display and reply semantics; `to` decides who
+ * receives it. */
+export type AgentMessageKind =
+  "note" | "request" | "reply" | "handoff" | "broadcast";
+/** A message's own state, and a recipient's copy of it. `held` waits for a
+ * person in Agent HUD; it is not a client approval card. */
+export type AgentMessageState =
+  | "queued"
+  | "held"
+  | "delivered"
+  | "read"
+  | "replied"
+  | "claimed"
+  | "completed"
+  | "expired"
+  | "rejected";
+/** The policy judged when the message was written. */
+export type AgentMessagePolicy = "allow" | "ask" | "auto" | "deny";
+/** A participant is a session; the Agent is one of its attributes. */
+export interface AgentMessageParticipant {
+  /** A source id, as `Session.source` writes it ("claude", "codex", "cursor",
+   * "deepseek", "antigravity", "qwen"…), or "user"/"system" for people. */
+  agent: string;
+  session?: string | null;
+  turn?: string | null;
+  /** The relay judged the caller itself; false when the client sent no
+   * session identity. */
+  verified?: boolean;
+}
+export type AgentMessageRecipientKind =
+  "session" | "agent" | "channel" | "broadcast" | "user";
+export interface AgentMessageRecipient {
+  kind: AgentMessageRecipientKind;
+  /** A session id, an agent id, a channel name, or ""/"user". */
+  value: string;
+  agent?: string | null;
+  session?: string | null;
+}
+/** A reference passed with a message; the body never carries a transcript. */
+export interface AgentMessageArtifact {
+  kind: "file" | "session" | "url" | "commit";
+  value: string;
+  note?: string | null;
+}
+/** The actions a message offers here (the ones a person may take). */
+export type AgentMessageActionName =
+  "approve" | "reject" | "claim" | "ack" | "complete" | "reply";
+/** One message as the snapshot and the messages query carry it. */
+export interface AgentMessage {
+  id: string;
+  /** The first message's id; replies keep it. */
+  threadId: string;
+  replyTo?: string | null;
+  kind: AgentMessageKind;
+  from: AgentMessageParticipant;
+  to?: AgentMessageRecipient | null;
+  /** The selector the sender used ("agent:codex", "channel:repo"), when Core
+   * reports it. */
+  toSelector?: string | null;
+  createdBy?: "agent" | "user" | "system";
+  state: AgentMessageState;
+  policy?: AgentMessagePolicy | null;
+  subject?: string | null;
+  /** Body text; the snapshot's `latest` truncates it, the messages query does not. */
+  text: string;
+  artifacts?: AgentMessageArtifact[];
+  constraints?: string[];
+  createdAt: string;
+  expiresAt?: string | null;
+  replyBy?: string | null;
+  /** Unread for the person reading this HUD. */
+  unread?: boolean;
+  actions?: AgentMessageActionName[];
+  claimedBy?: string | null;
+}
+/** What the inbox's left column lists: one thread, summarised. */
+export interface AgentMessageThreadSummary {
+  id: string;
+  subject: string | null;
+  unread: number;
+  held: number;
+  count: number;
+  updatedAt: string;
+  /** `held` when any message waits, else the newest message's state. */
+  state: AgentMessageState;
+  from: AgentMessageParticipant;
+  to?: AgentMessageRecipient | null;
+}
+/** The snapshot's bounded message facts: counts for the HUD, and the newest
+ * five messages with their bodies cut to 200 characters. */
+export interface AgentMessagesSummary {
+  revision: number;
+  unread: number;
+  held: number;
+  byAgent: Record<string, number>;
+  latest: AgentMessage[];
+  paused: boolean;
+}
+/** A read of the message ledger: the inbox, or one thread. */
+export interface AgentMessagesQuery {
+  /** Omitted means the inbox, newest threads first. */
+  threadId?: string;
+  unreadOnly?: boolean;
+  /** Defaults to 50; Core accepts at most 50 for a thread and 20 for an inbox. */
+  limit?: number;
+  cursor?: string | null;
+}
+export interface AgentMessagesResponse {
+  kind: "messages";
+  revision: number;
+  generatedAt: string;
+  view: "inbox" | "thread";
+  items: AgentMessage[];
+  /** The inbox's threads; absent when Core returns messages only. */
+  threads?: AgentMessageThreadSummary[];
+  nextCursor: string | null;
+  unread: number;
+  held: number;
+  paused: boolean;
+}
+/** What a person may do to the channel from here. Sending and replying use
+ * the same method, so the HUD keeps one write path. */
+export type AgentMessageAction =
+  | { action: "approve"; id: string; always?: boolean }
+  | { action: "reject"; id: string; reason?: string }
+  | { action: "ack"; id: string; state?: "read" | "done" }
+  | { action: "claim"; id: string }
+  | { action: "complete"; id: string; text?: string }
+  | { action: "reply"; replyTo: string; text: string; subject?: string }
+  | {
+      action: "send";
+      to: string;
+      kind: AgentMessageKind;
+      text: string;
+      subject?: string;
+      replyByMinutes?: number;
+    }
+  | { action: "pause" | "resume" }
+  | { action: "revoke_permission"; from: string; to: string };
 export interface Capability {
   id: string;
   title: string;
@@ -517,6 +657,8 @@ export interface AppSettings {
   hudVisible: boolean;
   showMenuBarIcon?: boolean;
   hudTools?: boolean;
+  /** The cross-Agent message channel's own switch; off by default, as hudTools is. */
+  agentMessages?: boolean;
   /** Answer the Claude desktop app's questions on the HUD through Agent HUD's Claude Code plugin; on unless turned off. */
   claudeAnswers?: boolean;
 }
@@ -604,6 +746,9 @@ export interface Snapshot {
   providers: Provider[];
   accounts?: Account[];
   approvals: Approval[];
+  /** Cross-Agent message counts and the newest messages, when Core's message
+   * channel is on; absent in a build without it. */
+  agentMessages?: AgentMessagesSummary;
   /** Native client receipts; queue acceptance alone is not delivery confirmation. */
   requestDeliveries?: RequestDelivery[];
   settings: AppSettings;
@@ -940,6 +1085,8 @@ export type NativeMethod =
   | "price_list"
   | "statistics"
   | "sessions"
+  | "messages"
+  | "message_action"
   | "refresh"
   | "set_setting"
   | "antigravity_cli_status"

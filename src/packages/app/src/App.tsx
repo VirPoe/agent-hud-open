@@ -74,6 +74,7 @@ export type {
 const NativeHUDSurface = lazy(() => import("./HUDSurface"));
 const Statistics = lazy(() => import("./Statistics"));
 const SessionStatistics = lazy(() => import("./SessionStatistics"));
+const Messages = lazy(() => import("./Messages"));
 const SettingsPane = lazy(() => import("./SettingsPanes"));
 
 class ViewErrorBoundary extends Component<
@@ -456,7 +457,9 @@ function AppContent({
     );
     return () => void subscription.then((unlisten) => unlisten());
   }, []);
-  const [statisticsTab, setStatisticsTab] = useState("tokens");
+  const [statisticsTab, setStatisticsTab] = useState(
+    () => parameters.get("tab") ?? "tokens",
+  );
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
   const hudVisible = snapshot?.settings.hudVisible !== false;
   const [systemLight, setSystemLight] = useState(
@@ -510,6 +513,7 @@ function AppContent({
         }).appearance
       : snapshot?.settings.appearance || "system";
   const chinese = snapshotLanguage(snapshot) === "zh";
+  const unreadMessages = snapshot?.agentMessages?.unread ?? 0;
   const theme =
     appearance === "system" ? (systemLight ? "light" : "dark") : appearance;
   useEffect(() => {
@@ -648,6 +652,10 @@ function AppContent({
       }
     },
     query: (method, params) => act(method, params),
+    openMessages: () => {
+      void showStatistics("messages");
+    },
+    messageAction: (payload) => act("message_action", payload),
     openSettingsPage: (page) => {
       if (isTauri()) void invoke("hud_show_main", { page });
     },
@@ -741,6 +749,14 @@ function AppContent({
                 <TabsTrigger value="sessions">
                   {chinese ? "会话" : "Sessions"}
                 </TabsTrigger>
+                <TabsTrigger value="messages">
+                  {chinese ? "消息" : "Messages"}
+                  {unreadMessages > 0 && (
+                    <span className="statistics-tab-count">
+                      {unreadMessages > 99 ? "99+" : unreadMessages}
+                    </span>
+                  )}
+                </TabsTrigger>
               </TabsList>
             </Tabs>
             <div>{sourceMenu}</div>
@@ -779,6 +795,18 @@ function AppContent({
                     active={windowActive && statisticsTab === "sessions"}
                     initialSessionId={selectedSession?.id ?? null}
                     onClearSelection={() => setSelectedSession(null)}
+                  />
+                </div>
+                <div
+                  style={{
+                    display: statisticsTab === "messages" ? "block" : "none",
+                  }}
+                >
+                  <Messages
+                    snapshot={snapshot}
+                    light={theme === "light"}
+                    action={act}
+                    active={windowActive && statisticsTab === "messages"}
                   />
                 </div>
               </Suspense>

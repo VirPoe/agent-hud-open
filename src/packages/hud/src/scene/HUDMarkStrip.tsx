@@ -45,6 +45,7 @@ export function HUDMarkStrip({
   sender,
   focusedVendor,
   botDirections,
+  messagesByAgent,
   dockMemory,
   nativePointer,
   reduceMotion,
@@ -78,6 +79,8 @@ export function HUDMarkStrip({
   sender?: { source: string };
   focusedVendor?: HUDVendor;
   botDirections?: Record<string, Direction>;
+  /** Unread messages by Core's source id; a mark groups sources by vendor. */
+  messagesByAgent?: Record<string, number>;
   dockMemory: MutableRefObject<DockMemory>;
   nativePointer?: HUDNativePointer;
   reduceMotion: boolean;
@@ -91,6 +94,12 @@ export function HUDMarkStrip({
   const format = useFormat();
   const { quotaDisplay } = format;
   const zh = format.language === "zh";
+  const unreadFor = (key: string) =>
+    Object.entries(messagesByAgent ?? {}).reduce(
+      (total, [agent, count]) =>
+        vendorKey(agent) === key ? total + Math.max(0, count) : total,
+      0,
+    );
   // A ring's figure is text: on a see-through ground, its level's see-through shade.
   const figureColor = useMarkLevelText(light);
   // ScreenHUD.surface: a Dynamic backdrop is a flat lip, clipped to the marks' column.
@@ -417,6 +426,34 @@ export function HUDMarkStrip({
                       boxShadow: `0 0 0 2px ${light ? "#f8f8fa" : "#000"}`,
                     }}
                   />
+                )}
+                {unreadFor(vendor.key) > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="hud-bot-message-badge"
+                    style={{
+                      position: "absolute",
+                      top: -4,
+                      right: -6,
+                      minWidth: 13,
+                      height: 13,
+                      padding: "0 3px",
+                      borderRadius: 7,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      background: light ? "#007aff" : "#0a84ff",
+                      color: "#fff",
+                      fontSize: 8.5,
+                      fontWeight: 700,
+                      lineHeight: 1,
+                      fontVariantNumeric: "tabular-nums",
+                      boxShadow: `0 0 0 1.5px ${light ? "#f5f5f7" : "#000"}`,
+                      pointerEvents: "none",
+                    }}
+                  >
+                    {unreadFor(vendor.key) > 9 ? "9+" : unreadFor(vendor.key)}
+                  </span>
                 )}
               </span>
               {config.mode === "simple" && config.showsNumbers && (
