@@ -27,6 +27,7 @@ import {
   snapshotLanguage,
 } from "@agent-hud/ui/format";
 import { Card, Row, Section, type Text } from "../SettingsPrimitives";
+import { moveRowToTarget } from "./panel-order";
 import { moveAmong, ReorderButtons } from "./Reorder";
 
 const dragType = "text/agent-hud-window";
@@ -332,10 +333,10 @@ function AccountCard({
               setTarget(null);
               const from = event.dataTransfer.getData(dragType);
               // Windows move only within their own account.
-              if (from === id || !ids.includes(from)) return;
-              const values = windowOrder.filter((key) => key !== from);
-              values.splice(values.indexOf(id), 0, from);
-              void changeBlock({ rows: values });
+              if (!ids.includes(from)) return;
+              void changeBlock({
+                rows: moveRowToTarget(windowOrder, ids, from, id),
+              });
             }}
           >
             <Row

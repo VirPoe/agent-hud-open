@@ -1,0 +1,111 @@
+diff --git a/src/packages/app/src/settings/agents/PanelBlocks.tsx b/src/packages/app/src/settings/agents/PanelBlocks.tsx
+index 0f76538..b6c56b0 100644
+--- a/src/packages/app/src/settings/agents/PanelBlocks.tsx
++++ b/src/packages/app/src/settings/agents/PanelBlocks.tsx
+@@ -27,6 +27,7 @@ import {
+   snapshotLanguage,
+ } from "@agent-hud/ui/format";
+ import { Card, Row, Section, type Text } from "../SettingsPrimitives";
++import { moveRowToTarget } from "./panel-order";
+ import { moveAmong, ReorderButtons } from "./Reorder";
+ 
+ const dragType = "text/agent-hud-window";
+@@ -332,10 +333,10 @@ function AccountCard({
+               setTarget(null);
+               const from = event.dataTransfer.getData(dragType);
+               // Windows move only within their own account.
+-              if (from === id || !ids.includes(from)) return;
+-              const values = windowOrder.filter((key) => key !== from);
+-              values.splice(values.indexOf(id), 0, from);
+-              void changeBlock({ rows: values });
++              if (!ids.includes(from)) return;
++              void changeBlock({
++                rows: moveRowToTarget(windowOrder, ids, from, id),
++              });
+             }}
+           >
+             <Row
+diff --git a/src/packages/app/src/settings/agents/panel-order.ts b/src/packages/app/src/settings/agents/panel-order.ts
+new file mode 100644
+index 0000000..46bfcaf
+--- /dev/null
++++ b/src/packages/app/src/settings/agents/panel-order.ts
+@@ -0,0 +1,28 @@
++/** A panel block's rows, moved by a drag: the dragged row takes the place of
++ * the row it was dropped on. `order` may keep ids the panel does not show
++ * (a row from a failed read), so their places survive; `visible` lists the
++ * ids the account shows, in order. Returns `order` unchanged when either id
++ * is not there. */
++export function moveRowToTarget(
++  order: string[],
++  visible: string[],
++  id: string,
++  target: string,
++): string[] {
++  if (
++    id === target ||
++    !visible.includes(id) ||
++    !visible.includes(target) ||
++    !order.includes(id) ||
++    !order.includes(target)
++  )
++    return order;
++  const from = order.indexOf(id);
++  const landed = order.indexOf(target);
++  const next = order.filter((key) => key !== id);
++  // Coming from above, the target's place is one slot later once the row is
++  // out of the list; coming from below, it is where the target sits.
++  const at = next.indexOf(target) + (from < landed ? 1 : 0);
++  next.splice(at, 0, id);
++  return next;
++}
+diff --git a/src/packages/app/test/panel-order.test.ts b/src/packages/app/test/panel-order.test.ts
+new file mode 100644
+index 0000000..e220aea
+--- /dev/null
++++ b/src/packages/app/test/panel-order.test.ts
+@@ -0,0 +1,44 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { moveRowToTarget } from "../src/settings/agents/panel-order.ts";
++
++const rows = ["a", "b", "c"];
++
++test("a row dropped on its next neighbour takes that neighbour's place", () => {
++  assert.deepEqual(moveRowToTarget(rows, rows, "a", "b"), ["b", "a", "c"]);
++});
++
++test("a row dropped on a later row lands where that row was", () => {
++  assert.deepEqual(moveRowToTarget(rows, rows, "a", "c"), ["b", "c", "a"]);
++});
++
++test("a row dropped on an earlier row lands where that row was", () => {
++  assert.deepEqual(moveRowToTarget(rows, rows, "c", "a"), ["c", "a", "b"]);
++  assert.deepEqual(moveRowToTarget(rows, rows, "b", "a"), ["b", "a", "c"]);
++});
++
++test("rows the panel does not show keep their places", () => {
++  const order = ["a", "hidden", "b", "c"];
++  assert.deepEqual(moveRowToTarget(order, ["a", "b", "c"], "a", "c"), [
++    "hidden",
++    "b",
++    "c",
++    "a",
++  ]);
++});
++
++test("another account's row stays where it is", () => {
++  const order = ["a", "b", "other", "c"];
++  assert.deepEqual(moveRowToTarget(order, ["a", "b", "c"], "a", "c"), [
++    "b",
++    "other",
++    "c",
++    "a",
++  ]);
++});
++
++test("a drop with no move changes nothing", () => {
++  assert.deepEqual(moveRowToTarget(rows, rows, "a", "a"), rows);
++  assert.deepEqual(moveRowToTarget(rows, ["a", "b"], "a", "c"), rows);
++  assert.deepEqual(moveRowToTarget(rows, rows, "missing", "a"), rows);
++});
