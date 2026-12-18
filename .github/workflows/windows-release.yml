@@ -1,0 +1,119 @@
+name: Windows release
+
+# Publishes the standard Windows installer (NSIS) for a formal version.
+# The installer is unsigned: no code-signing certificate is available to this
+# repository, so Windows SmartScreen may warn on first run. Everything else
+# is release semantics: version, wizard pages, Apps-list entry, uninstaller,
+# checksums and provenance. See docs/windows-release.md.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, for example v1.0.0
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Check the tag matches the app version
+        shell: pwsh
+        run: |
+          $version = (Get-Content src/apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if (-not $version) { throw 'The app version is missing' }
+          if ($version -match '(?i)(alpha|beta|rc|preview|test)') {
+            throw "A release build cannot carry a pre-release version: $version"
+          }
+          if ("$env:TAG" -ne "v$version") {
+            throw "Tag $env:TAG does not match the app version $version"
+          }
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm run check:platform
+      - run: pnpm run check:packages
+      - run: pnpm run check:clients
+      - run: pnpm run check:test-paths
+      - run: pnpm run typecheck
+      - run: pnpm run test:ts
+      - run: pnpm run test:mcp
+
+      - name: Check and test the native Windows adapters
+        run: |
+          cargo clippy --workspace --tests --locked -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --workspace --locked --no-fail-fast
+
+      - name: Build the installer
+        run: pnpm run build:windows -- --bundle
+
+      - name: Record provenance and checksums
+        shell: pwsh
+        run: |
+          $bundle = 'target/release/bundle/nsis'
+          $installers = @(Get-ChildItem "$bundle/*-setup.exe")
+          if ($installers.Count -ne 1) { throw 'Expected one NSIS installer' }
+          @{
+            product = 'Agent HUD'
+            version = (((Get-Content src/apps/desktop/src-tauri/tauri.conf.json -Raw) | ConvertFrom-Json).version)
+            revision = (git rev-parse HEAD)
+            run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+            signed = $false
+            installer = $installers[0].Name
+          } | ConvertTo-Json | Set-Content "$bundle/provenance.json"
+          $installers | ForEach-Object {
+            "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content "$bundle/SHA256SUMS"
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $bundle = 'target/release/bundle/nsis'
+          $installer = (Get-ChildItem "$bundle/*-setup.exe").FullName
+          gh release create "$env:TAG" "$installer" "$bundle/SHA256SUMS" "$bundle/provenance.json" `
+            --title "Agent HUD $((((Get-Content src/apps/desktop/src-tauri/tauri.conf.json -Raw) | ConvertFrom-Json).version))" `
+            --notes-file docs/windows-release.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Keep the installer as a run artifact too
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-hud-open-windows-x86_64-unsigned
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/nsis/provenance.json
+            target/release/bundle/nsis/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30

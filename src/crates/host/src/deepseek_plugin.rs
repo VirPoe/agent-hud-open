@@ -69,6 +69,19 @@ fn remove(channel: &DeepSeekChannel, folder: &Path, places: &Places) -> Result<(
     Ok(())
 }
 
+/// Takes the row out on the uninstaller's behalf, from the folders a normal
+/// install uses.
+pub(crate) fn uninstall_installed() -> Result<(), String> {
+    let home = super::mcp_clients::home()?;
+    let data = agent_hud_runtime::local_tools_directory()?;
+    let channel = DeepSeekChannel::new(plugin::channel_directory(&data));
+    remove(
+        &channel,
+        &plugin::plugin_directory(&data),
+        &Places::current(&home),
+    )
+}
+
 /// At launch: when the user installed the plugin and this version of the
 /// app carries another module, or keeps it elsewhere, writes it again. Never
 /// installs a plugin the user has not, and only logs a failure.

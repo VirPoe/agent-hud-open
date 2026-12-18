@@ -31,6 +31,7 @@ objc2-foundation = { workspace = true, features = ["std", "NSDictionary", "NSStr
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString", "CFUUID"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+agent-hud-lan.workspace = true
 windows-registry = "=0.6.1"
 webview2-com = "=0.39.1"
 windows = { version = "=0.62.2", features = ["Win32_Devices_Display", "Win32_Foundation", "Win32_Globalization", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging"] }

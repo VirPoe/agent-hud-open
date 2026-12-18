@@ -354,11 +354,12 @@ fn relay_kind(params: &Value) -> Result<(String, Option<Value>), String> {
         let header_ok = header.is_none_or(|h| {
             h.len() <= 64 && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
         });
-        if !endpoint_ok
-            || !path_ok
-            || !(divisor.is_finite() && divisor > 0.0)
-            || !matches!(currency, "USD" | "CNY")
-            || !header_ok
+        if !(endpoint_ok
+            && path_ok
+            && divisor.is_finite()
+            && divisor > 0.0
+            && matches!(currency, "USD" | "CNY")
+            && header_ok)
         {
             return Err(invalid(
                 "A custom relay needs its balance endpoint on its own address, the JSON path of the balance, a positive divisor and USD or CNY",

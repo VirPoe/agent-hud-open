@@ -48,18 +48,32 @@ The installed Tauri CLI reports missing native dependencies. Current prerequisit
 The `Windows desktop` workflow (`.github/workflows/windows.yml`) uses an actual
 `windows-latest` runner and the MSVC toolchain. It runs the package checks,
 TypeScript and MCP relay tests, Rust clippy and native Rust tests, then builds
-an NSIS installer.
-It runs on pull requests, pushes to `main` and `codex/windows-*`, and manually
-through Actions. No Windows cross-compilation on a Mac is required.
+an NSIS installer. It runs on pull requests, pushes to `main` and
+`codex/windows-*`, and manually through Actions.
 
-Download `agent-hud-open-windows-x86_64-unsigned` from the successful run's
-**Artifacts** section. It also contains `provenance.json` identifying the source
-commit and run, plus `SHA256SUMS` for the installer. The installer includes the
-engine and MCP relay and installs for the current user; its WebView2 bootstrapper
-downloads the runtime if needed.
-These are unsigned test artifacts, not a published release. Actions keeps them
-for 14 days. A green build is followed by Windows machine testing; it does not
-qualify desktop focus, display, client, or network behavior.
+`Windows release` (`.github/workflows/windows-release.yml`) publishes the same
+installer for a tag `v1.0.0`: it checks the tag against the app version and
+refuses pre-release suffixes, then uploads the installer, `SHA256SUMS` and
+`provenance.json` to a GitHub Release. There is no code-signing certificate, so
+the installer is unsigned and SmartScreen may warn. See
+[windows-release.md](windows-release.md) for install, uninstall, silent flags
+and the machine checklist.
+
+The installer is built from a copied NSIS template
+(`src/apps/desktop/src-tauri/windows/installer.nsi`) whose components page
+offers **Agent integrations (hooks)**, selected by default. Selecting it writes
+`HKCU\Software\AgentHUD\HookOwner` for the installed executable; a fresh install
+then starts with client hooks on, and the uninstaller removes the hooks before
+the executable goes. Uninstall also clears the autostart Run values, the
+product's registry keys and, by default, the app data.
+
+### Windows cross-build on Linux
+
+`src/tooling/build-windows-cross.sh` builds the same installer with
+`cargo-xwin`'s MSVC headers and libraries, `clang-cl`, `lld-link` and `nsis`.
+It is what this workspace used; it proves compilation, linking and packaging,
+not Windows runtime behavior. The `windows.yml` runner remains the reference
+build.
 
 ### Windows machine acceptance
 
@@ -70,13 +84,12 @@ qualify desktop focus, display, client, or network behavior.
 
 - Install, launch, quit and relaunch from a path containing spaces and non-ASCII
   characters; check a second launch raises the existing app.
-- Read real Claude/Codex logs. In the public `agent-hud-open` app, verify that
-  hook installation remains unavailable and client settings stay unchanged:
-  its default host does not delegate a canonical hook-owner executable.
-- In the private `agent-hud` app installed at its approved Windows path, enable
-  supported client hooks from Settings, then check running/permission/completed
-  states and CLI session attribution. A copied executable or a build output
-  does not qualify as the hook owner.
+- Install with **Agent integrations** kept, then check running/permission/
+  completed states and CLI session attribution. Install again with it cleared
+  and confirm `HKCU\Software\AgentHUD` is absent and client settings unchanged.
+  A copied executable or a build output does not qualify as the hook owner.
+- Uninstall interactively and silently; confirm the install folder, shortcuts,
+  Apps entry, Run values, product registry keys and app data are gone.
 - Configure MCP with the copyable PowerShell command, including a client
   installed through an npm `.cmd` shim; verify requests reach the running app.
 - Try HUD hover, passthrough and dragging with normal and swapped mouse buttons,

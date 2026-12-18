@@ -34,6 +34,19 @@ pub(crate) fn private_output(options: &mut std::fs::OpenOptions) {
     target::private_output(options)
 }
 
+/// The executable an installed copy may own client hooks from: the one this
+/// host's installer recorded, when it is the executable running now. Hosts
+/// whose installer records none keep hooks unavailable.
+pub(crate) fn installed_hook_owner() -> Option<std::path::PathBuf> {
+    target::installed_hook_owner()
+}
+
+/// Every secret this host stored for the app, for an uninstall that removes
+/// what it can. Hosts whose store cannot be enumerated return zero.
+pub(crate) fn forget_credentials() -> Result<usize, String> {
+    target::forget_credentials()
+}
+
 /// A command the user can copy into the host's normal interactive shell.
 pub(crate) fn client_command_line(arguments: &[String]) -> String {
     target::client_command_line(arguments)

@@ -1,5 +1,6 @@
 //! Installed CLI routes execute before Tauri, accounts, hooks or window creation.
 use std::{path::PathBuf, process::Command};
+mod uninstall;
 pub(super) fn resource(name: &str) -> Option<PathBuf> {
     let executable = std::env::current_exe().ok()?;
     let directory = executable.parent()?;
@@ -14,6 +15,11 @@ pub(super) fn resource(name: &str) -> Option<PathBuf> {
     .find(|path| path.is_file())
 }
 pub fn entry(arguments: &[String]) -> Option<i32> {
+    // The uninstaller's clean-up runs before the relay, the hooks and Tauri:
+    // it only edits client configuration and never starts the application.
+    if let Some(status) = uninstall::entry(arguments) {
+        return Some(status);
+    }
     if !arguments.iter().skip(1).any(|arg| arg == "--mcp") {
         return None;
     }

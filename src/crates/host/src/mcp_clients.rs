@@ -117,6 +117,11 @@ fn args(client: Client, install: bool, path: &std::path::Path) -> Vec<String> {
     }
     args
 }
+/// The client's own command for taking Agent HUD's server out, for the
+/// uninstaller. Clients without one are edited by `Client::set_server`.
+pub(crate) fn remove_args(client: Client) -> Vec<String> {
+    args(client, false, std::path::Path::new(""))
+}
 fn status(app: &tauri::AppHandle) -> Result<Value, String> {
     let home = home()?;
     let places = Places::current(&home);

@@ -76,13 +76,7 @@ pub(crate) fn registered_bundle(id: &str) -> bool {
     let env: Environment = std::env::vars().collect();
     agent_hud_agents::ALL
         .iter()
-        .filter(|agent| {
-            agent
-                .discovery
-                .bundles
-                .iter()
-                .any(|bundle| *bundle == id)
-        })
+        .filter(|agent| agent.discovery.bundles.contains(&id))
         .flat_map(|agent| agent.discovery.apps.iter())
         .any(|name| application_installed(&home, &env, name))
 }

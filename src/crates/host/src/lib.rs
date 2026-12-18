@@ -840,6 +840,9 @@ pub fn run_with_options(
     extension: Option<Arc<dyn extension::ProductExtension>>,
     options: HostOptions,
 ) {
+    // The system's language is named before any entry point that may print, so
+    // a hook or relay child says why it stopped in the user's language.
+    agent_hud_runtime::l10n::set_system_chinese(shell::system_prefers_chinese());
     let arguments = std::env::args().collect::<Vec<_>>();
     if let Some(status) = cli::entry(&arguments) {
         std::process::exit(status);
@@ -847,6 +850,13 @@ pub fn run_with_options(
     if let Some(status) = agent_hud_runtime::hooks::entry(&arguments) {
         std::process::exit(status);
     }
+    // An installer may record the copy it placed; only that copy may own the
+    // client hooks and the client setup, which is also what turns them on.
+    let options = HostOptions {
+        canonical_executable: options
+            .canonical_executable
+            .or_else(system::installed_hook_owner),
+    };
     let demo = demo::wanted(&arguments);
     let mut demo_script = match demo::script(&arguments) {
         Ok(script) => script,
@@ -855,7 +865,6 @@ pub fn run_with_options(
             std::process::exit(2);
         }
     };
-    agent_hud_runtime::l10n::set_system_chinese(shell::system_prefers_chinese());
     let instance = if demo {
         None
     } else {
@@ -962,10 +971,29 @@ pub fn run_with_options(
                 demo::play(app.handle().clone(), &service);
                 app.manage(service);
             } else {
-                let mut runtime = backend(
-                    app,
-                    legacy.as_ref().and_then(|v| v.get("settings")).cloned(),
-                )?;
+                // An installer that recorded this executable as the hook owner
+                // also carried the agent-integration option, so a fresh install
+                // starts with client hooks on. Core seeds these values only
+                // while no settings file exists: a later choice wins.
+                let initial = match legacy
+                    .as_ref()
+                    .and_then(|value| value.get("settings"))
+                    .cloned()
+                {
+                    Some(mut settings) => {
+                        if options.canonical_executable.is_some() {
+                            if let Some(settings) = settings.as_object_mut() {
+                                settings.entry("clientHooks").or_insert(Value::Bool(true));
+                            }
+                        }
+                        Some(settings)
+                    }
+                    None if options.canonical_executable.is_some() => {
+                        Some(serde_json::json!({"clientHooks": true}))
+                    }
+                    None => None,
+                };
+                let mut runtime = backend(app, initial)?;
                 if let Some(path) = &options.canonical_executable {
                     runtime.delegate_hook_owner(path.clone())?;
                 }

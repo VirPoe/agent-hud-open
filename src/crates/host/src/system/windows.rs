@@ -100,6 +100,37 @@ pub(super) fn stop_client(child: &mut std::process::Child) {
 /// The temporary directory is already per-user.
 pub(super) fn private_output(_options: &mut std::fs::OpenOptions) {}
 
+/// The installer writes the executable it placed under its own key, together
+/// with the agent-integration choice the user made. Only that executable, when
+/// it is the one running now, may own client hooks.
+const INSTALL_KEY: &str = "Software\\AgentHUD";
+const HOOK_OWNER_VALUE: &str = "HookOwner";
+
+pub(super) fn installed_hook_owner() -> Option<PathBuf> {
+    let recorded = CURRENT_USER
+        .open(INSTALL_KEY)
+        .ok()?
+        .get_string(HOOK_OWNER_VALUE)
+        .ok()?;
+    let running = std::env::current_exe().ok()?;
+    (same_file(Path::new(&recorded), &running) && running.is_file()).then_some(running)
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    let (Ok(a), Ok(b)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) else {
+        return false;
+    };
+    a.to_string_lossy()
+        .eq_ignore_ascii_case(&b.to_string_lossy())
+}
+
+/// LAN and phone credentials are stored in the Credential Manager under
+/// hashed `Agent HUD/...` names; the uninstaller cannot recompute them, so it
+/// removes every entry Agent HUD wrote for this user.
+pub(super) fn forget_credentials() -> Result<usize, String> {
+    agent_hud_lan::credentials::WindowsSecrets.delete_all()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

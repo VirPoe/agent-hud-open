@@ -122,6 +122,18 @@ pub(super) fn private_output(options: &mut std::fs::OpenOptions) {
     options.mode(0o600);
 }
 
+/// This host's installer records no hook owner: a Mac build is delegated its
+/// fixed executable by the product that ships it.
+pub(super) fn installed_hook_owner() -> Option<PathBuf> {
+    None
+}
+
+/// The Keychain entries are named per service and device, and the macOS
+/// package has no uninstaller that empties them; nothing is enumerated here.
+pub(super) fn forget_credentials() -> Result<usize, String> {
+    Ok(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,8 +4,8 @@ use sha2::{Digest, Sha256};
 use windows_sys::Win32::{
     Foundation::{GetLastError, ERROR_NOT_FOUND},
     Security::Credentials::{
-        CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_MAX_CREDENTIAL_BLOB_SIZE,
-        CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+        CredDeleteW, CredEnumerateW, CredFree, CredReadW, CredWriteW, CREDENTIALW,
+        CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
     },
 };
 
@@ -85,6 +85,46 @@ impl WindowsSecrets {
             return Err("Windows Credential Manager delete failed".into());
         }
         Ok(())
+    }
+
+    /// Removes every secret Agent HUD wrote for this user. Their names are
+    /// hashes, so an uninstaller cannot name them; it enumerates the prefix
+    /// instead. Returns how many were removed.
+    pub fn delete_all(&self) -> std::result::Result<usize, String> {
+        let filter: Vec<u16> = "Agent HUD/*".encode_utf16().chain(Some(0)).collect();
+        let mut count = 0u32;
+        let mut list: *mut *mut CREDENTIALW = std::ptr::null_mut();
+        if unsafe { CredEnumerateW(filter.as_ptr(), 0, &mut count, &mut list) } == 0 {
+            return if unsafe { GetLastError() } == ERROR_NOT_FOUND {
+                Ok(0)
+            } else {
+                Err("Windows Credential Manager enumeration failed".into())
+            };
+        }
+        struct Entries(*mut *mut CREDENTIALW);
+        impl Drop for Entries {
+            fn drop(&mut self) {
+                unsafe { CredFree(self.0.cast()) };
+            }
+        }
+        let entries = Entries(list);
+        let mut removed = 0;
+        for index in 0..count as usize {
+            let entry = unsafe { *entries.0.add(index) };
+            if entry.is_null() {
+                continue;
+            }
+            // Delete by the name this user's store gave the entry, which is the
+            // same hashed target Agent HUD wrote.
+            let name = unsafe { &*entry }.TargetName;
+            if name.is_null() {
+                continue;
+            }
+            if unsafe { CredDeleteW(name, CRED_TYPE_GENERIC, 0) } != 0 {
+                removed += 1;
+            }
+        }
+        Ok(removed)
     }
 }
 

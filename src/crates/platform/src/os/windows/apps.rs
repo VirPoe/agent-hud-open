@@ -74,13 +74,7 @@ impl Default for ProcessEntry32W {
 fn executables(bundle_id: &str) -> Vec<String> {
     let mut names: Vec<String> = agent_hud_agents::ALL
         .iter()
-        .filter(|agent| {
-            agent
-                .discovery
-                .bundles
-                .iter()
-                .any(|bundle| *bundle == bundle_id)
-        })
+        .filter(|agent| agent.discovery.bundles.contains(&bundle_id))
         .flat_map(|agent| agent.discovery.apps.iter())
         .map(|name| format!("{name}.exe"))
         .collect();
@@ -137,7 +131,8 @@ unsafe extern "system" fn collect_window(window: Window, data: isize) -> i32 {
     // SAFETY: `data` is the live `Candidates` the enumeration was started with,
     // which outlives every callback.
     let candidates = unsafe { &mut *(data as *mut Candidates) };
-    if unsafe { IsWindowVisible(window) } == 0 || !unsafe { GetWindow(window, GW_OWNER) }.is_null() {
+    if unsafe { IsWindowVisible(window) } == 0 || !unsafe { GetWindow(window, GW_OWNER) }.is_null()
+    {
         return 1;
     }
     let mut pid = 0;
@@ -163,7 +158,7 @@ fn windows_of(bundle_id: &str) -> Vec<Window> {
     if unsafe {
         EnumWindows(
             collect_window,
-            (&mut candidates as *mut Candidates<'_>) as isize,
+            (&mut candidates as *mut Candidates) as isize,
         )
     } == 0
     {
@@ -204,11 +199,11 @@ mod tests {
 
     #[test]
     fn an_identifier_resolves_to_its_applications_executables() {
-        assert_eq!(executables("com.openai.codex"), ["Codex.exe", "ChatGPT.exe"]);
         assert_eq!(
-            executables("com.todesktop.230313mzl4w4u92"),
-            ["Cursor.exe"]
+            executables("com.openai.codex"),
+            ["Codex.exe", "ChatGPT.exe"]
         );
+        assert_eq!(executables("com.todesktop.230313mzl4w4u92"), ["Cursor.exe"]);
         // Navigation names the Claude desktop app's identifier directly.
         assert_eq!(executables(CLAUDE_DESKTOP), ["Claude.exe"]);
         assert!(executables("app.agenthud.unknown").is_empty());

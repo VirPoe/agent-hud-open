@@ -190,6 +190,17 @@ fn remove(
     take_out(executable, claude_config, home)
 }
 
+/// Has Claude Code remove the plugin on the uninstaller's behalf, from the
+/// folder a normal install uses.
+pub(crate) fn uninstall_installed() -> Result<(), String> {
+    let home = super::mcp_clients::home()?;
+    let data = agent_hud_runtime::local_tools_directory()?;
+    let channel = ClaudeChannel::new(data.join("claude-channel"));
+    let config = plugin::claude_config_directory(&home);
+    let executable = super::mcp_clients::executable("claudeCode", &home);
+    remove(&channel, executable.as_deref(), &config, &home)
+}
+
 /// Has Claude Code remove the plugin, when it lists it, then its marketplace.
 fn take_out(executable: &Path, claude_config: &Path, home: &Path) -> Result<(), String> {
     let [uninstall, marketplace] = plugin::remove_arguments();

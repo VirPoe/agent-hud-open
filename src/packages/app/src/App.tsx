@@ -510,6 +510,12 @@ function AppContent({
         }).appearance
       : snapshot?.settings.appearance || "system";
   const chinese = snapshotLanguage(snapshot) === "zh";
+  // macOS draws the sidebar under an overlaid title bar, so it keeps a drag
+  // strip at the top. Windows and Linux show a native title bar, where that
+  // strip is only an empty band above the first page row.
+  const overlayTitleBar =
+    typeof navigator !== "undefined" &&
+    /Macintosh|Mac OS X/.test(navigator.userAgent);
   const theme =
     appearance === "system" ? (systemLight ? "light" : "dark") : appearance;
   useEffect(() => {
@@ -814,7 +820,9 @@ function AppContent({
         <TooltipProvider delayDuration={400}>
           <div className="apple-app" data-theme={theme}>
             <aside className="apple-sidebar">
-              <div className="sidebar-drag-space" data-tauri-drag-region />
+              {overlayTitleBar ? (
+                <div className="sidebar-drag-space" data-tauri-drag-region />
+              ) : null}
               <nav aria-label={chinese ? "设置" : "Settings"}>
                 {pageGroups.map((group) => {
                   const items = allPages.filter((item) => item.group === group);

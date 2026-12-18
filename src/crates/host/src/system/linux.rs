@@ -95,3 +95,15 @@ pub(super) fn private_output(options: &mut std::fs::OpenOptions) {
     use std::os::unix::fs::OpenOptionsExt;
     options.mode(0o600);
 }
+
+/// This host's packages record no hook owner yet: client hooks stay
+/// unavailable until one names a fixed installed executable.
+pub(super) fn installed_hook_owner() -> Option<PathBuf> {
+    None
+}
+
+/// This host keeps its secrets in the app's data folder, which an uninstall
+/// removes whole; there is no separate store to enumerate.
+pub(super) fn forget_credentials() -> Result<usize, String> {
+    Ok(0)
+}

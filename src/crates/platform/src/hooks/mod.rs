@@ -47,6 +47,16 @@ pub fn supported() -> bool {
     true
 }
 
+/// Removes this install's client hooks without starting the hook service, for
+/// the uninstaller: the executable that owns them is about to go away. Only
+/// the entries Agent HUD wrote are taken out, and the clients' own settings
+/// are kept.
+pub fn remove_client_hooks(context: InstallContext) -> Result<(), String> {
+    let mut clients = clients::Clients::default();
+    clients.delegate(context)?;
+    clients.install(false)
+}
+
 pub struct Hooks {
     data: PathBuf,
     clients: clients::Clients,
