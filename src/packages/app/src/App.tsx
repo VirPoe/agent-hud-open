@@ -56,6 +56,7 @@ import {
 } from "./lib/use-hud-config";
 import { useHUDGeometry } from "./lib/use-hud-geometry";
 import { storageKeys } from "./lib/storage-keys";
+import { chinesePageTitles, type PageTitle } from "./lib/page-titles";
 import type { HUDConfig } from "@agent-hud/hud/model";
 import type { NativeMethod, Session, Snapshot } from "./lib/types";
 import appIcon from "./assets/app-icon.png";
@@ -192,16 +193,6 @@ const pages: {
     group: "about",
   },
 ];
-const chinesePages: Record<string, [string, string]> = {
-  general: ["通用", "外观、语言与启动。"],
-  display: ["显示", "每块屏幕上的 HUD 和它的面板。"],
-  agents: ["智能体", "Agent HUD 关注哪些智能体，以及它们的账户。"],
-  "agent-plugins": ["智能体插件", "Agent HUD 为这台电脑上的智能体添加的功能。"],
-  relays: ["中转站", "智能体经过的中转站。"],
-  prices: ["价格", "每个模型的价格，不对时可以自己改。"],
-  "local-network": ["局域网", "与已配对的手机共享额度和 token 用量。"],
-  updates: ["更新", "Agent HUD 的更新与 Beta 版本。"],
-};
 const selectedScreenKey = storageKeys.selectedScreen;
 
 export interface AppExtensionPage {
@@ -210,7 +201,7 @@ export interface AppExtensionPage {
   icon?: ReactNode;
   color?: string;
   description?: string;
-  zh?: [string, string];
+  zh?: PageTitle;
   /** Built-in page id this page takes the place of, in its slot. */
   replaces?: string;
   /** Sidebar group of a page that replaces none; the last group if unset. */
@@ -300,8 +291,10 @@ function AppContent({
     () => sidebarPages(extensionPages),
     [extensionPages],
   );
-  for (const page of extensionPages)
-    if (page.zh) chinesePages[page.id] = page.zh;
+  const chinesePages = useMemo(
+    () => chinesePageTitles(extensionPages),
+    [extensionPages],
+  );
   const parameters = new URLSearchParams(location.search);
   const surface = parameters.get("surface") === "hud";
   const statistics = parameters.get("window") === "statistics";
@@ -362,7 +355,7 @@ function AppContent({
   } = useHUDConfig(selectedId, screenContexts, windowActive);
   const snapshot = useMemo(() => {
     if (!collectedSnapshot) return null;
-    const draft = store.appDraft as Record<string, any> | null | undefined;
+    const draft = store.appDraft;
     const settings = {
       ...collectedSnapshot.settings,
       ...(draft?.appearance !== undefined

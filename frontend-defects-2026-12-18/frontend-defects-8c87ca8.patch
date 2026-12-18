@@ -1,0 +1,472 @@
+diff --git a/src/packages/app/src/App.tsx b/src/packages/app/src/App.tsx
+index 13a3046..eab3292 100644
+--- a/src/packages/app/src/App.tsx
++++ b/src/packages/app/src/App.tsx
+@@ -56,6 +56,7 @@ import {
+ } from "./lib/use-hud-config";
+ import { useHUDGeometry } from "./lib/use-hud-geometry";
+ import { storageKeys } from "./lib/storage-keys";
++import { chinesePageTitles, type PageTitle } from "./lib/page-titles";
+ import type { HUDConfig } from "@agent-hud/hud/model";
+ import type { NativeMethod, Session, Snapshot } from "./lib/types";
+ import appIcon from "./assets/app-icon.png";
+@@ -192,16 +193,6 @@ const pages: {
+     group: "about",
+   },
+ ];
+-const chinesePages: Record<string, [string, string]> = {
+-  general: ["通用", "外观、语言与启动。"],
+-  display: ["显示", "每块屏幕上的 HUD 和它的面板。"],
+-  agents: ["智能体", "Agent HUD 关注哪些智能体，以及它们的账户。"],
+-  "agent-plugins": ["智能体插件", "Agent HUD 为这台电脑上的智能体添加的功能。"],
+-  relays: ["中转站", "智能体经过的中转站。"],
+-  prices: ["价格", "每个模型的价格，不对时可以自己改。"],
+-  "local-network": ["局域网", "与已配对的手机共享额度和 token 用量。"],
+-  updates: ["更新", "Agent HUD 的更新与 Beta 版本。"],
+-};
+ const selectedScreenKey = storageKeys.selectedScreen;
+ 
+ export interface AppExtensionPage {
+@@ -210,7 +201,7 @@ export interface AppExtensionPage {
+   icon?: ReactNode;
+   color?: string;
+   description?: string;
+-  zh?: [string, string];
++  zh?: PageTitle;
+   /** Built-in page id this page takes the place of, in its slot. */
+   replaces?: string;
+   /** Sidebar group of a page that replaces none; the last group if unset. */
+@@ -300,8 +291,10 @@ function AppContent({
+     () => sidebarPages(extensionPages),
+     [extensionPages],
+   );
+-  for (const page of extensionPages)
+-    if (page.zh) chinesePages[page.id] = page.zh;
++  const chinesePages = useMemo(
++    () => chinesePageTitles(extensionPages),
++    [extensionPages],
++  );
+   const parameters = new URLSearchParams(location.search);
+   const surface = parameters.get("surface") === "hud";
+   const statistics = parameters.get("window") === "statistics";
+@@ -362,7 +355,7 @@ function AppContent({
+   } = useHUDConfig(selectedId, screenContexts, windowActive);
+   const snapshot = useMemo(() => {
+     if (!collectedSnapshot) return null;
+-    const draft = store.appDraft as Record<string, any> | null | undefined;
++    const draft = store.appDraft;
+     const settings = {
+       ...collectedSnapshot.settings,
+       ...(draft?.appearance !== undefined
+diff --git a/src/packages/app/src/Statistics.tsx b/src/packages/app/src/Statistics.tsx
+index 4b87f83..327e230 100644
+--- a/src/packages/app/src/Statistics.tsx
++++ b/src/packages/app/src/Statistics.tsx
+@@ -759,7 +759,10 @@ export default function Statistics({
+                       type="button"
+                       role="checkbox"
+                       aria-checked={checked}
+-                      aria-label={`Include ${model.name} from ${model.provider}`}
++                      aria-label={t(
++                        `Include ${model.name} from ${model.provider}`,
++                        `包含 ${model.provider} 的 ${model.name}`,
++                      )}
+                       title={`${model.provider} · ${model.name}`}
+                       onClick={() => pickModel(model.id)}
+                       style={{
+diff --git a/src/packages/app/src/lib/page-titles.ts b/src/packages/app/src/lib/page-titles.ts
+new file mode 100644
+index 0000000..ada14cb
+--- /dev/null
++++ b/src/packages/app/src/lib/page-titles.ts
+@@ -0,0 +1,21 @@
++/** A page's Chinese title and description, as Settings writes them. */
++export type PageTitle = [string, string];
++const builtinChinesePages: Record<string, PageTitle> = {
++  general: ["通用", "外观、语言与启动。"],
++  display: ["显示", "每块屏幕上的 HUD 和它的面板。"],
++  agents: ["智能体", "Agent HUD 关注哪些智能体，以及它们的账户。"],
++  "agent-plugins": ["智能体插件", "Agent HUD 为这台电脑上的智能体添加的功能。"],
++  relays: ["中转站", "智能体经过的中转站。"],
++  prices: ["价格", "每个模型的价格，不对时可以自己改。"],
++  "local-network": ["局域网", "与已配对的手机共享额度和 token 用量。"],
++  updates: ["更新", "Agent HUD 的更新与 Beta 版本。"],
++};
++/** The built-in titles with a product build's own, in a fresh map: deriving
++ * them never changes another render's copy. */
++export function chinesePageTitles(
++  pages: { id: string; zh?: PageTitle }[],
++): Record<string, PageTitle> {
++  const titles: Record<string, PageTitle> = { ...builtinChinesePages };
++  for (const page of pages) if (page.zh) titles[page.id] = page.zh;
++  return titles;
++}
+diff --git a/src/packages/app/src/lib/use-hud-config.ts b/src/packages/app/src/lib/use-hud-config.ts
+index 05ac53f..a31bd2f 100644
+--- a/src/packages/app/src/lib/use-hud-config.ts
++++ b/src/packages/app/src/lib/use-hud-config.ts
+@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
+ import { invoke, isTauri } from "@tauri-apps/api/core";
+ import { emit } from "@tauri-apps/api/event";
+ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+-import type { PanelLayout, SourcePreferences } from "@agent-hud/protocol";
++import type {
++  AppSettings,
++  PanelLayout,
++  SourcePreferences,
++} from "@agent-hud/protocol";
+ import { defaultHUDConfig, type HUDConfig } from "@agent-hud/hud/model";
+ import { storageKeys } from "./storage-keys";
+ const configKey = storageKeys.hudConfig;
+@@ -14,6 +18,19 @@ export interface HUDScreenContext {
+   monitorIndex: number;
+   hasNotch: boolean;
+ }
++/** Settings a HUD window changed, until Settings or the menu bar saves them. */
++export interface AppDraft {
++  appearance?: AppSettings["appearance"];
++  matchScreen?: boolean;
++  showMenuBarIcon?: boolean;
++  botLogos?: boolean;
++  hover?: {
++    delayMs?: number;
++    collapseDelayMs?: number;
++    pressOptionToOpen?: boolean;
++    openAtTopEdge?: boolean;
++  };
++}
+ export interface PresentationState {
+   initialized: boolean;
+   revision: number;
+@@ -23,7 +40,7 @@ export interface PresentationState {
+   sharedLayout: PanelLayout;
+   layouts: Record<string, PanelLayout>;
+   sources: Record<string, SourcePreferences>;
+-  appDraft: Record<string, any> | null;
++  appDraft: AppDraft | null;
+   drafts: { layouts: string[]; styles: string[]; app: boolean };
+   holds: Record<string, number>;
+ }
+@@ -38,15 +55,18 @@ export function presentationStore(state: PresentationState): HUDConfigStore {
+   const app = state.appDraft;
+   if (app) {
+     if (typeof app.botLogos === "boolean") global.botLogos = app.botLogos;
+-    for (const [key, target] of [
+-      ["delayMs", "hoverDelayMs"],
+-      ["collapseDelayMs", "collapseDelayMs"],
+-      ["pressOptionToOpen", "requiresOptionToOpen"],
+-      ["openAtTopEdge", "openImmediatelyAtTop"],
+-    ] as const) {
+-      if (app.hover?.[key] !== undefined)
+-        (global as Record<string, unknown>)[target] = app.hover[key];
+-    }
++    const hover = app.hover;
++    if (hover)
++      for (const [key, target] of [
++        ["delayMs", "hoverDelayMs"],
++        ["collapseDelayMs", "collapseDelayMs"],
++        ["pressOptionToOpen", "requiresOptionToOpen"],
++        ["openAtTopEdge", "openImmediatelyAtTop"],
++      ] as const) {
++        const value = hover[key];
++        if (value !== undefined)
++          (global as Record<string, unknown>)[target] = value;
++      }
+   }
+   return {
+     ...state.store,
+@@ -88,7 +108,7 @@ export interface HUDConfigStore {
+   sharedLayout?: PanelLayout;
+   layouts?: Record<string, PanelLayout>;
+   sources?: Record<string, SourcePreferences>;
+-  appDraft?: Record<string, unknown> | null;
++  appDraft?: AppDraft | null;
+ }
+ const hardwareFields = new Set<string>([
+   "monitorIndex",
+diff --git a/src/packages/app/src/settings/GeneralPane.tsx b/src/packages/app/src/settings/GeneralPane.tsx
+index 0ed7821..0552617 100644
+--- a/src/packages/app/src/settings/GeneralPane.tsx
++++ b/src/packages/app/src/settings/GeneralPane.tsx
+@@ -1,5 +1,5 @@
+ import { invoke, isTauri } from "@tauri-apps/api/core";
+-import { useEffect, useState } from "react";
++import { useEffect, useRef, useState } from "react";
+ import {
+   Menu,
+   Notice,
+@@ -12,8 +12,7 @@ import {
+   useText,
+   type SettingsPaneProps,
+ } from "./SettingsPrimitives";
+-
+-type Failure = { key: string; message: string };
++import { createSaveQueue, type SaveFailure } from "./save-queue";
+ 
+ const appearanceKeys = ["appearance", "appearanceFollowsScreen", "language"];
+ const usageKeys = ["quotaDisplay"];
+@@ -27,27 +26,24 @@ export function GeneralPane({ snapshot, action }: SettingsPaneProps) {
+       );
+   }, []);
+   const t = useText(snapshot);
+-  const [pending, setPending] = useState(false);
+-  const [failure, setFailure] = useState<Failure | null>(null);
++  const [failure, setFailure] = useState<SaveFailure | null>(null);
++  // The pane's action is made anew on every render; the queue outlives it and
++  // calls the current one, so a change waiting its turn is never dropped.
++  const latestAction = useRef(action);
++  useEffect(() => {
++    latestAction.current = action;
++  }, [action]);
++  const [saves] = useState(() =>
++    createSaveQueue(
++      (key, value) => latestAction.current("set_setting", { key, value }),
++      setFailure,
++    ),
++  );
+ 
+-  /** One save at a time; a failure shows in the card of the setting that
+-   * failed. */
+-  const save = async (key: string, value: unknown) => {
+-    if (pending) return;
+-    setPending(true);
+-    setFailure(null);
+-    try {
+-      await action("set_setting", { key, value });
+-    } catch (error) {
+-      setFailure({
+-        key,
+-        message: error instanceof Error ? error.message : String(error),
+-      });
+-    } finally {
+-      setPending(false);
+-    }
+-  };
+-  const setting = (key: string) => (value: unknown) => void save(key, value);
++  /** Saves queue behind the one running, so a change made during a save is
++   * still applied; a setting touched again keeps its last value. A failure
++   * shows in the card of the setting that failed. */
++  const setting = (key: string) => (value: unknown) => saves.push(key, value);
+   const problem = (keys: string[]) =>
+     failure && keys.includes(failure.key) ? (
+       <Notice tone="error">{failure.message}</Notice>
+@@ -150,7 +146,7 @@ export function GeneralPane({ snapshot, action }: SettingsPaneProps) {
+         <ToggleRow
+           title={t("Launch at login", "登录时启动")}
+           checked={login?.enabled ?? settings.launchAtLogin}
+-          disabled={pending || !login?.supported}
++          disabled={!login?.supported}
+           reason={loginReason}
+           change={setting("launchAtLogin")}
+         />
+diff --git a/src/packages/app/src/settings/save-queue.ts b/src/packages/app/src/settings/save-queue.ts
+new file mode 100644
+index 0000000..9fd3b10
+--- /dev/null
++++ b/src/packages/app/src/settings/save-queue.ts
+@@ -0,0 +1,50 @@
++/* Settings saves go through the app one at a time. A change made while a save
++ * is running waits its turn; a setting changed again while it waits keeps only
++ * its latest value, so a fast series of clicks ends at the last choice rather
++ * than rewriting every step. Nothing made during a save is dropped. */
++export type SaveSetting = (key: string, value: unknown) => Promise<unknown>;
++export interface SaveFailure {
++  key: string;
++  message: string;
++}
++export interface SaveQueue {
++  /** Queues a setting's value, starting the queue if nothing is running. */
++  push(key: string, value: unknown): void;
++  /** Resolves once every save made so far has finished. */
++  idle(): Promise<void>;
++}
++export function createSaveQueue(
++  save: SaveSetting,
++  onFailure: (failure: SaveFailure | null) => void,
++): SaveQueue {
++  // Insertion order is the order the person touched each setting.
++  const waiting = new Map<string, unknown>();
++  let running: Promise<void> | null = null;
++  const drain = async () => {
++    while (waiting.size) {
++      const [key, value] = waiting.entries().next().value as [string, unknown];
++      waiting.delete(key);
++      // A failure stays until the next save, as one failure is shown at a time.
++      onFailure(null);
++      try {
++        await save(key, value);
++      } catch (error) {
++        onFailure({
++          key,
++          message: error instanceof Error ? error.message : String(error),
++        });
++      }
++    }
++  };
++  return {
++    push(key, value) {
++      waiting.set(key, value);
++      running ??= drain().finally(() => {
++        running = null;
++      });
++    },
++    async idle() {
++      while (running) await running;
++    },
++  };
++}
+diff --git a/src/packages/app/test/page-titles.test.ts b/src/packages/app/test/page-titles.test.ts
+new file mode 100644
+index 0000000..26fadee
+--- /dev/null
++++ b/src/packages/app/test/page-titles.test.ts
+@@ -0,0 +1,36 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { chinesePageTitles } from "../src/lib/page-titles.ts";
++
++test("a product page's Chinese title joins the built-in ones", () => {
++  const titles = chinesePageTitles([
++    { id: "general", zh: ["总览", "这台电脑的概况。"] },
++    { id: "product-lab", zh: ["实验室", "产品自己的页面。"] },
++  ]);
++  assert.deepEqual(titles.general, ["总览", "这台电脑的概况。"]);
++  assert.deepEqual(titles["product-lab"], ["实验室", "产品自己的页面。"]);
++  assert.deepEqual(titles.prices, [
++    "价格",
++    "每个模型的价格，不对时可以自己改。",
++  ]);
++});
++
++test("deriving titles leaves the built-in copy of an earlier render alone", () => {
++  const first = chinesePageTitles([
++    { id: "general", zh: ["总览", "这台电脑的概况。"] },
++    { id: "product-lab", zh: ["实验室", "产品自己的页面。"] },
++  ]);
++  const second = chinesePageTitles([]);
++  assert.deepEqual(second.general, ["通用", "外观、语言与启动。"]);
++  assert.equal(second["product-lab"], undefined);
++  assert.deepEqual(
++    first.general,
++    ["总览", "这台电脑的概况。"],
++    "a later render does not rewrite the map this one holds",
++  );
++});
++
++test("a page without Chinese copy adds nothing", () => {
++  const titles = chinesePageTitles([{ id: "product-lab" }]);
++  assert.equal(titles["product-lab"], undefined);
++});
+diff --git a/src/packages/app/test/save-queue.test.ts b/src/packages/app/test/save-queue.test.ts
+new file mode 100644
+index 0000000..c988853
+--- /dev/null
++++ b/src/packages/app/test/save-queue.test.ts
+@@ -0,0 +1,107 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import {
++  createSaveQueue,
++  type SaveFailure,
++} from "../src/settings/save-queue.ts";
++
++function deferred() {
++  let resolve!: () => void;
++  const promise = new Promise<void>((done) => {
++    resolve = done;
++  });
++  return { promise, resolve };
++}
++
++test("a setting changed while a save runs is saved after it, never dropped", async () => {
++  const calls: [string, unknown][] = [];
++  const first = deferred();
++  const queue = createSaveQueue(
++    async (key, value) => {
++      calls.push([key, value]);
++      if (calls.length === 1) await first.promise;
++    },
++    () => {},
++  );
++  queue.push("appearance", "dark");
++  queue.push("language", "zh-CN");
++  queue.push("quotaDisplay", "remaining");
++  assert.deepEqual(
++    calls,
++    [["appearance", "dark"]],
++    "the later changes wait for the save already running",
++  );
++  first.resolve();
++  await queue.idle();
++  assert.deepEqual(calls, [
++    ["appearance", "dark"],
++    ["language", "zh-CN"],
++    ["quotaDisplay", "remaining"],
++  ]);
++});
++
++test("a setting changed again while it waits writes only its last value", async () => {
++  const calls: [string, unknown][] = [];
++  const first = deferred();
++  const queue = createSaveQueue(
++    async (key, value) => {
++      calls.push([key, value]);
++      if (calls.length === 1) await first.promise;
++    },
++    () => {},
++  );
++  queue.push("appearance", "dark");
++  queue.push("appearance", "light");
++  queue.push("appearance", "system");
++  first.resolve();
++  await queue.idle();
++  assert.deepEqual(
++    calls,
++    [
++      ["appearance", "dark"],
++      ["appearance", "system"],
++    ],
++    "the superseded choice never reaches the app",
++  );
++});
++
++test("a failed save is reported and the changes behind it still run", async () => {
++  const calls: string[] = [];
++  const failures: (SaveFailure | null)[] = [];
++  const queue = createSaveQueue(
++    async (key) => {
++      calls.push(key);
++      if (key === "language") throw new Error("Language could not be changed");
++    },
++    (failure) => failures.push(failure),
++  );
++  queue.push("language", "zh-CN");
++  queue.push("showMenuBarIcon", false);
++  await queue.idle();
++  assert.deepEqual(calls, ["language", "showMenuBarIcon"]);
++  assert.deepEqual(
++    failures.filter((failure) => failure !== null),
++    [{ key: "language", message: "Language could not be changed" }],
++  );
++});
++
++test("a value changed while its own save runs is written again after it", async () => {
++  const calls: [string, unknown][] = [];
++  const first = deferred();
++  const queue = createSaveQueue(
++    async (key, value) => {
++      calls.push([key, value]);
++      if (calls.length === 1) await first.promise;
++    },
++    () => {},
++  );
++  queue.push("launchAtLogin", true);
++  queue.push("launchAtLogin", false);
++  first.resolve();
++  await queue.idle();
++  assert.deepEqual(calls, [
++    ["launchAtLogin", true],
++    ["launchAtLogin", false],
++  ]);
++  assert.equal(calls.length, 2, "no further writes once the queue drains");
++});
