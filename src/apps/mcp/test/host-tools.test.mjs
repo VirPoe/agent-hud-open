@@ -17,7 +17,7 @@ after(() => rmSync(folder, { recursive: true, force: true }));
 
 /** An engine that answers host_tools with `tools` (or fails it) and writes down every
  * request. `tools` may be read again for each request from a file the test changes. */
-function engine(name, tools, state) {
+function engine(name, tools, state, messageError = null) {
   const file = join(
     folder,
     `${name}${process.platform === "win32" ? ".exe" : ""}`,
@@ -31,9 +31,13 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   const request = JSON.parse(line);
   appendFileSync(${JSON.stringify(log)}, line + '\\n');
   const tools = ${state ? `JSON.parse(readFileSync(${JSON.stringify(state)}, 'utf8'))` : JSON.stringify(tools)};
+  const messageError = ${JSON.stringify(messageError)};
   const reply = request.method === 'host_tools'
     ? (tools ? { result: { tools } } : { error: { message: 'The app is not running' } })
-    : request.method === 'host_tool' ? { result: { echoed: request.params.name } } : { error: { message: 'not here' } };
+    : request.method === 'host_tool' ? { result: { echoed: request.params.name } }
+    : request.method.startsWith('message_')
+      ? (messageError ? { error: { message: messageError } } : { result: { method: request.method, params: request.params } })
+    : { error: { message: 'not here' } };
   process.stdout.write(JSON.stringify({ id: request.id, ...reply }) + '\\n');
 });
 `,
@@ -277,5 +281,113 @@ test("on Windows the launcher names the client, which the relay gives as parent"
     } finally {
       await client.close();
     }
+  }
+});
+
+test("the seven message tools are listed and carry the calling session", async () => {
+  const fake = engine("messages", []);
+  const client = await connect(fake.file);
+  try {
+    const { tools } = await client.listTools();
+    const names = [
+      "hud_message_send",
+      "hud_message_inbox",
+      "hud_message_claim",
+      "hud_message_ack",
+      "hud_message_reply",
+      "hud_message_thread",
+      "hud_message_channels",
+    ];
+    for (const name of names)
+      assert.ok(
+        tools.some((item) => item.name === name),
+        name,
+      );
+    const reader = tools.find((item) => item.name === "hud_message_inbox");
+    const writer = tools.find((item) => item.name === "hud_message_send");
+    assert.equal(
+      reader.annotations.readOnlyHint,
+      false,
+      "reading an inbox consumes it",
+    );
+    assert.equal(writer.annotations.readOnlyHint, false);
+    assert.equal(
+      tools.find((item) => item.name === "hud_message_ack").annotations
+        .idempotentHint,
+      true,
+    );
+
+    const sent = await client.callTool({
+      name: "hud_message_send",
+      arguments: { to: "agent:codex", text: "hello" },
+      _meta: {
+        threadId: "thread-1",
+        "x-codex-turn-metadata": { thread_id: "thread-1", turn_id: "turn-9" },
+      },
+    });
+    assert.equal(sent.structuredContent.method, "message_send");
+    assert.deepEqual(sent.structuredContent.params.caller, {
+      client: "codex",
+      sessionId: "thread-1",
+      turnId: "turn-9",
+    });
+    assert.equal(sent.structuredContent.params.to, "agent:codex");
+
+    // Without a caller the app resolves the Harness host from the relay's
+    // parent, which is why the process id is sent along.
+    await client.callTool({ name: "hud_message_inbox", arguments: {} });
+    const inbox = fake
+      .requests()
+      .find((request) => request.method === "message_inbox");
+    assert.equal(inbox.params.caller, null);
+    assert.equal(inbox.params.parent, process.pid);
+  } finally {
+    await client.close();
+  }
+});
+
+test("a message argument that names a sender is refused before the app sees it", async () => {
+  const fake = engine("messages-forged", []);
+  const client = await connect(fake.file);
+  try {
+    const refused = await client
+      .callTool({
+        name: "hud_message_send",
+        arguments: { to: "user", text: "hi", fromSession: "someone-else" },
+      })
+      .then(
+        (result) => result,
+        (error) => ({ isError: true, error }),
+      );
+    assert.ok(refused.isError, "an unknown field is refused");
+    assert.ok(
+      !fake
+        .requests()
+        .some(
+          (request) =>
+            request.method === "message_send" &&
+            "fromSession" in (request.params ?? {}),
+        ),
+      "the forged field never reaches the app",
+    );
+  } finally {
+    await client.close();
+  }
+});
+
+test("a message tool says why it is off instead of reporting a bad argument", async () => {
+  const sentence =
+    'Agent messages are off. Turn on "Agent messages" in Agent HUD\'s settings, then use the message tools.';
+  const fake = engine("messages-off", [], null, sentence);
+  const client = await connect(fake.file);
+  try {
+    const result = await client.callTool({
+      name: "hud_message_inbox",
+      arguments: {},
+    });
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, sentence);
+  } finally {
+    await client.close();
   }
 });

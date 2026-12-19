@@ -58,5 +58,11 @@
     "title": "Signed distribution and updates",
     "status": "planned",
     "detail": "Tauri shell and tray are configured. Platform signing, installers, updater feeds and release qualification are not complete."
+  },
+  {
+    "id": "messages",
+    "title": "Cross-agent messages",
+    "status": "migrated",
+    "detail": "Backend and Messages page are ready: seven MCP tools send, read, claim, acknowledge, reply, read a thread and list channels, with the sender taken from the relay's caller and never from an argument. Off until the person turns on \"Let agents message each other\" in Agent tools; a first contact, every broadcast and every paused message waits for their approval, and words waiting for approval are never handed to the recipient. The approval queue, Messages page with its unread badge, policy editor and HUD held-message card are in place. No transcript is parsed and no token or usage path is added; the phone stays out of this phase."
   }
 ]

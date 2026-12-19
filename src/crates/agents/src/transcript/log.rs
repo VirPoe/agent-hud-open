@@ -318,8 +318,12 @@ impl Log {
 
     pub fn restore_buckets(&mut self) {
         self.buckets.clear();
-        for turn in self.turns.clone() {
-            self.note_bucket(&turn, true);
+        // The turns are moved out and back so counting them needs no copy of
+        // every kept turn's text.
+        let turns = std::mem::take(&mut self.turns);
+        for turn in &turns {
+            self.note_bucket(turn, true);
         }
+        self.turns = turns;
     }
 }

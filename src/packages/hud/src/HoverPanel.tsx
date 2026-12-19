@@ -38,6 +38,7 @@ import {
 } from "./panel/theme";
 import { SourceTokenChart } from "./panel/TokenChartSection";
 import { SourceIndexing } from "./panel/IndexingSection";
+import { HeldMessagesCard } from "./messages/HeldMessagesCard";
 import { snapshotLanguage } from "@agent-hud/ui/format";
 
 export { SOURCE_PANEL } from "./panel/theme";
@@ -321,6 +322,21 @@ export const SourceHoverPanel = memo(function SourceHoverPanel({
             gap: density.section,
           }}
         >
+          {(snapshot.agentMessages?.held ?? 0) > 0 && (
+            <div
+              data-hud-section="messages-held"
+              style={
+                config.panelLayout.style?.separators !== false
+                  ? {
+                      boxShadow: `inset 0 -1px 0 ${colors.divider}`,
+                      paddingBottom: "var(--hud-divided-gap)",
+                    }
+                  : undefined
+              }
+            >
+              <HeldMessagesCard snapshot={snapshot} light={light} />
+            </div>
+          )}
           {inlineAlert && (
             <div
               data-hud-section="inline-alert"

@@ -759,7 +759,10 @@ export default function Statistics({
                       type="button"
                       role="checkbox"
                       aria-checked={checked}
-                      aria-label={`Include ${model.name} from ${model.provider}`}
+                      aria-label={t(
+                        `Include ${model.name} from ${model.provider}`,
+                        `包含 ${model.provider} 的 ${model.name}`,
+                      )}
                       title={`${model.provider} · ${model.name}`}
                       onClick={() => pickModel(model.id)}
                       style={{

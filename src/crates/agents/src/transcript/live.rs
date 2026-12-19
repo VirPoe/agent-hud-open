@@ -226,12 +226,23 @@ impl LiveLog {
     /// Presentation needs only the latest turn and current activity. Parser-only
     /// ownership and completed-response history stay in the full checkpoint.
     pub fn head(&self) -> Self {
-        let mut head = self.clone();
-        head.turns = self.turns.back().cloned().into_iter().collect();
-        head.completed_responses.clear();
-        head.owned_claude_id = None;
-        head.inherited_through = None;
-        head
+        Self {
+            session_id: self.session_id.clone(),
+            parent_id: self.parent_id.clone(),
+            is_subagent: self.is_subagent,
+            is_internal: self.is_internal,
+            started_at: self.started_at,
+            last_event: self.last_event,
+            last_message_at: self.last_message_at,
+            turns: self.turns.back().cloned().into_iter().collect(),
+            activity: self.activity.clone(),
+            // Parser-only ownership and completed-response history stay in the
+            // full checkpoint.
+            inherited_through: None,
+            owned_claude_id: None,
+            completed_responses: VecDeque::new(),
+            final_answer: self.final_answer.clone(),
+        }
     }
 
     /// Takes back the words `earlier`, this log as this run last held it,

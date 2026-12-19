@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import type { PanelLayout, SourcePreferences } from "@agent-hud/protocol";
+import type {
+  AppSettings,
+  PanelLayout,
+  SourcePreferences,
+} from "@agent-hud/protocol";
 import { defaultHUDConfig, type HUDConfig } from "@agent-hud/hud/model";
 import { storageKeys } from "./storage-keys";
 const configKey = storageKeys.hudConfig;
@@ -14,6 +18,19 @@ export interface HUDScreenContext {
   monitorIndex: number;
   hasNotch: boolean;
 }
+/** Settings a HUD window changed, until Settings or the menu bar saves them. */
+export interface AppDraft {
+  appearance?: AppSettings["appearance"];
+  matchScreen?: boolean;
+  showMenuBarIcon?: boolean;
+  botLogos?: boolean;
+  hover?: {
+    delayMs?: number;
+    collapseDelayMs?: number;
+    pressOptionToOpen?: boolean;
+    openAtTopEdge?: boolean;
+  };
+}
 export interface PresentationState {
   initialized: boolean;
   revision: number;
@@ -23,7 +40,7 @@ export interface PresentationState {
   sharedLayout: PanelLayout;
   layouts: Record<string, PanelLayout>;
   sources: Record<string, SourcePreferences>;
-  appDraft: Record<string, any> | null;
+  appDraft: AppDraft | null;
   drafts: { layouts: string[]; styles: string[]; app: boolean };
   holds: Record<string, number>;
 }
@@ -38,15 +55,18 @@ export function presentationStore(state: PresentationState): HUDConfigStore {
   const app = state.appDraft;
   if (app) {
     if (typeof app.botLogos === "boolean") global.botLogos = app.botLogos;
-    for (const [key, target] of [
-      ["delayMs", "hoverDelayMs"],
-      ["collapseDelayMs", "collapseDelayMs"],
-      ["pressOptionToOpen", "requiresOptionToOpen"],
-      ["openAtTopEdge", "openImmediatelyAtTop"],
-    ] as const) {
-      if (app.hover?.[key] !== undefined)
-        (global as Record<string, unknown>)[target] = app.hover[key];
-    }
+    const hover = app.hover;
+    if (hover)
+      for (const [key, target] of [
+        ["delayMs", "hoverDelayMs"],
+        ["collapseDelayMs", "collapseDelayMs"],
+        ["pressOptionToOpen", "requiresOptionToOpen"],
+        ["openAtTopEdge", "openImmediatelyAtTop"],
+      ] as const) {
+        const value = hover[key];
+        if (value !== undefined)
+          (global as Record<string, unknown>)[target] = value;
+      }
   }
   return {
     ...state.store,
@@ -88,7 +108,7 @@ export interface HUDConfigStore {
   sharedLayout?: PanelLayout;
   layouts?: Record<string, PanelLayout>;
   sources?: Record<string, SourcePreferences>;
-  appDraft?: Record<string, unknown> | null;
+  appDraft?: AppDraft | null;
 }
 const hardwareFields = new Set<string>([
   "monitorIndex",
