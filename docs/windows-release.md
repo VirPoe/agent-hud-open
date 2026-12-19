@@ -81,8 +81,9 @@ The uninstaller:
   the Apps-list entry;
 - removes the autostart values the app may have written under `Agent HUD`,
   `app.agenthud.windows` and `app.agenthud.next`;
-- removes the product's registry keys (`HKCU\Software\Agent HUD` including the
-  hook-owner value and the installer language, and the empty parent key);
+- removes the app's hook-owner key (`HKCU\Software\AgentHUD`, including the
+  hook-owner value) and the installer's own keys (`HKCU\Software\Agent HUD\Agent HUD`
+  with the install location and installer language, plus the empty parent keys);
 - asks, with **yes** preselected, whether to delete the app data
   (`%APPDATA%\app.agenthud.windows`, `%LOCALAPPDATA%\app.agenthud.windows`, and
   the earlier `app.agenthud.next` folders); a silent uninstall deletes it.
@@ -140,7 +141,7 @@ packaging, not Windows runtime behavior.
       Agent plugins shows client hooks installed for installed clients;
       approvals and questions from a Claude Code session reach the HUD.
 - [ ] With **Agent integrations** cleared, a fresh install leaves
-      `HKCU\Software\Agent HUD` absent and client settings unchanged.
+      `HKCU\Software\AgentHUD` absent and client settings unchanged.
 - [ ] Launch at login writes `HKCU\...\Run\app.agenthud.windows`; uninstall
       removes it.
 - [ ] Uninstall interactively: shortcuts, install folder, Apps entry and the

@@ -848,10 +848,6 @@ pub fn run_with_options(
     // a hook or relay child says why it stopped in the user's language.
     agent_hud_runtime::l10n::set_system_chinese(shell::system_prefers_chinese());
     let arguments = std::env::args().collect::<Vec<_>>();
-    // The relay and hook subprocesses leave from the entries below, so the
-    // system's language must be told before them; a GUI process only reads it
-    // when Core follows the Language setting at its first snapshot.
-    agent_hud_runtime::l10n::set_system_chinese(shell::system_prefers_chinese());
     if let Some(status) = cli::entry(&arguments) {
         std::process::exit(status);
     }

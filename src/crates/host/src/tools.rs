@@ -243,9 +243,11 @@ fn handle(
 /// and running one. Nothing else reaches the product from this channel.
 const HOST_METHODS: [&str; 2] = ["host_tools", "host_tool"];
 
-/// The cross-agent message methods (`crate::messages`), reached from the
-/// relay's seven message tools and the person's message actions.
-const MESSAGE_METHODS: [&str; 8] = [
+/// The cross-agent message methods (`crate::messages`) the relay's seven
+/// message tools reach. The person's own actions (`message_action`, `messages`)
+/// never come through this channel: they are only reachable from the app's
+/// `native_request`, so an agent cannot approve its own held message.
+const MESSAGE_METHODS: [&str; 7] = [
     "message_send",
     "message_inbox",
     "message_claim",
@@ -253,16 +255,14 @@ const MESSAGE_METHODS: [&str; 8] = [
     "message_reply",
     "message_thread",
     "message_channels",
-    "message_action",
 ];
 
 /// The message methods that write; the others answer from the ledger.
-const MESSAGE_WRITES: [&str; 5] = [
+const MESSAGE_WRITES: [&str; 4] = [
     "message_send",
     "message_claim",
     "message_ack",
     "message_reply",
-    "message_action",
 ];
 
 /// Whether the channel listens: for HUD tools while their switch is on, and
@@ -437,6 +437,23 @@ mod tests {
         );
         // Other host methods pass as they came.
         assert_eq!(with_caller(Some(&channel), json!({}), now), json!({}));
+    }
+
+    #[test]
+    fn the_local_channel_offers_the_agents_seven_message_tools_and_no_person_actions() {
+        // `message_action` approves or rejects held messages and sends as the
+        // person; `messages` reads the person's page. Both belong to
+        // `native_request`; exposing either here would let an agent that can
+        // reach this socket approve a message held for it and then read it.
+        for method in ["message_action", "messages"] {
+            assert!(!MESSAGE_METHODS.contains(&method), "{method}");
+            assert!(!MESSAGE_WRITES.contains(&method), "{method}");
+        }
+        assert_eq!(MESSAGE_METHODS.len(), 7);
+        assert_eq!(MESSAGE_WRITES.len(), 4);
+        for method in MESSAGE_WRITES {
+            assert!(MESSAGE_METHODS.contains(&method), "{method}");
+        }
     }
 
     #[test]
