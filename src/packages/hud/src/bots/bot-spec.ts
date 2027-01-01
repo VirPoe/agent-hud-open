@@ -41,6 +41,8 @@ export type Decor =
   | { kind: "fins"; fins: Fin[]; color: string }
   | { kind: "feelers"; lines: Point[][]; color: string; width: number };
 export interface BotSpec {
+  /** A full-colour face with its own eyes. Idle marks still use brand artwork. */
+  portrait?: "ayao" | "trae";
   radius: number;
   center: Point;
   reach: number;
@@ -125,9 +127,13 @@ export function botSpecs(light: boolean): Record<string, BotSpec> {
       },
     }),
     openai: spec({
-      radius: 0.37,
-      shape: { kind: "outline", keep: 1.1, smooth: 5 },
-      spin: 7,
+      portrait: "ayao",
+      radius: 0.46,
+      crossesEyes: true,
+    }),
+    trae: spec({
+      portrait: "trae",
+      shape: { kind: "rect", width: 0.96, height: 0.72, round: 0.06 },
       crossesEyes: true,
     }),
     antigravity: spec({

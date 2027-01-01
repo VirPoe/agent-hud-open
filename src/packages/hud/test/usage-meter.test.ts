@@ -5,6 +5,8 @@ import {
   arcPath,
   simpleLogoSize,
   simpleRingSpec,
+  simpleSegmentSpec,
+  segmentDots,
   usageArcs,
 } from "../src/usage-meter/arcs.ts";
 import { markWindows, markItems } from "../src/usage-meter/mark-windows.ts";
@@ -17,6 +19,42 @@ import {
 } from "../src/model.ts";
 
 const spec = { size: 60, width: 5, hole: 30, gap: 3 };
+
+test("Simple separators share the arcs' centreline without touching their round caps", () => {
+  for (let size = 12; size <= 60; size++) {
+    for (let width = 1; width <= 4; width += 0.5) {
+      const box = simpleSegmentSpec(size, width);
+      const center = size / 2;
+      for (const n of [1, 2, 3, 4]) {
+        const arcs = usageArcs("segments", n, box);
+        const dots = segmentDots(arcs, box);
+        assert.equal(dots.length, n === 1 ? 0 : n);
+        for (const [i, dot] of dots.entries()) {
+          const arc = arcs[i];
+          const radius = Math.hypot(dot.cx - center, dot.cy - center);
+          assert.ok(Math.abs(radius - arc.radius) < 1e-8);
+          assert.ok(radius + dot.r <= center + 1e-8);
+          assert.ok(arc.end > arc.start);
+          for (const degrees of [arc.start, arcs[(i + n - 1) % n].end]) {
+            const t = (degrees * Math.PI) / 180;
+            const distance = Math.hypot(
+              dot.cx - center - radius * Math.sin(t),
+              dot.cy - center + radius * Math.cos(t),
+            );
+            assert.ok(distance > dot.r + arc.width / 2 + 0.3);
+          }
+        }
+        if (n === 3) {
+          assert.ok(Math.abs(dots[2].cx - center) < 1e-8);
+          assert.equal(dots[2].cy, center + arcs[2].radius);
+        }
+      }
+    }
+  }
+  assert.equal(simpleSegmentSpec(22, 1.5).dotDiameter, 2.15);
+  assert.equal(simpleSegmentSpec(38, 1.5).dotDiameter, 2.65);
+  assert.deepEqual(segmentDots(usageArcs("segments", 3, spec), spec), []);
+});
 
 test("segments split one ring: halves, thirds with one on top, quarters", () => {
   const centres = (n: number) =>

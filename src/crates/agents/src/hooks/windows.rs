@@ -57,6 +57,10 @@ fn windows_hook_handler_with_data_dir(
             "command": format!("'{}' {flag} {source}", executable.replace('\'', "'\\''")),
             "commandWindows": powershell(executable, flag, source, data_dir)?
         })),
+        Some(Launch::PowerShellLine) => Ok(json!({
+            "type": "command",
+            "command": format!("& '{}' {flag} {source}", powershell_literal(executable))
+        })),
         _ => Err(format!("{source} has no verified Windows hook launch contract; its configuration was not changed")),
     }
 }
@@ -398,5 +402,125 @@ mod tests {
                 "args": ["--permission-hook", "zcode"],
             })
         );
+    }
+
+    /// TRAE CN 3.4.46 ignores `args` and cuts an unquoted path at its first
+    /// space. Its handler is one PowerShell-style line, with the path quoted
+    /// as a PowerShell literal: spaces, straight and curly single quotes, and
+    /// CJK all stay in that one string.
+    #[test]
+    fn trae_launches_a_single_powershell_line_on_windows() {
+        let executable = r"C:\Users\O'Brien\中文‘目录’\Agent HUD\Agent HUD.exe";
+        let quoted = r"C:\Users\O''Brien\中文‘‘目录’’\Agent HUD\Agent HUD.exe";
+        for source in ["trae", "trae-cn"] {
+            let handler = windows_hook_handler(source, "--completion-hook", executable).unwrap();
+            assert_eq!(
+                handler,
+                json!({
+                    "type": "command",
+                    "command": format!("& '{quoted}' --completion-hook {source}"),
+                })
+            );
+        }
+        assert_eq!(
+            windows_hook_handler("trae-cn", "--attention-hook", executable).unwrap(),
+            json!({
+                "type": "command",
+                "command": format!("& '{quoted}' --attention-hook trae-cn"),
+            })
+        );
+    }
+
+    /// The old `command` + `args` handler migrates to the single line; a
+    /// fresh install, repeated update, moved copy and removal all keep other
+    /// handlers, groups and settings as they were.
+    #[test]
+    fn trae_migrates_old_args_and_round_trips_its_powershell_line() {
+        let flag = "--completion-hook";
+        let path = r"C:\Users\O'Brien\Agent HUD\agent-hud.exe";
+        let line = |executable: &str, source: &str| {
+            format!("& '{}' {flag} {source}", executable.replace('\'', "''"))
+        };
+        let foreign_group = json!({
+            "matcher": "Bash",
+            "hooks": [{"type": "command", "command": "other.exe", "timeout": 9}],
+        });
+        let old_args = |source: &str| {
+            json!({
+                "hooks": {
+                    "Stop": [
+                        {"hooks": [{
+                            "type": "command",
+                            "command": path,
+                            "args": [flag, source],
+                            "timeout": 7,
+                        }]},
+                        foreign_group.clone(),
+                    ],
+                    "UserPromptSubmit": [
+                        {"hooks": [{
+                            "type": "command",
+                            "command": path,
+                            "args": [flag, source],
+                            "timeout": 5,
+                        }]},
+                    ],
+                    "PostToolUse": [
+                        {"hooks": [{
+                            "type": "command",
+                            "command": path,
+                            "args": [flag, source],
+                            "timeout": 5,
+                        }]},
+                    ],
+                },
+                "other": {"kept": true},
+            })
+        };
+        let removed = json!({
+            "hooks": {"Stop": [foreign_group.clone()]},
+            "other": {"kept": true},
+        });
+        for source in ["trae", "trae-cn"] {
+            let patch = |value: &Value, executable| {
+                patch_configuration_for_windows(source, flag, value, executable)
+            };
+            let fresh = patch(&json!({}), Some(path)).unwrap();
+            assert_eq!(
+                fresh["hooks"]["Stop"][0]["hooks"][0]["command"].as_str(),
+                Some(line(path, source).as_str())
+            );
+            assert!(fresh["hooks"]["Stop"][0]["hooks"][0].get("args").is_none());
+            assert_eq!(patch(&fresh, Some(path)).unwrap(), fresh);
+
+            let original = old_args(source);
+            let installed = patch(&original, Some(path)).unwrap();
+            for event in ["Stop", "UserPromptSubmit", "PostToolUse"] {
+                let groups = installed["hooks"][event].as_array().unwrap();
+                let own = groups
+                    .iter()
+                    .find(|group| group["hooks"][0]["command"] != "other.exe")
+                    .unwrap();
+                assert_eq!(own["hooks"][0]["type"], "command");
+                assert_eq!(
+                    own["hooks"][0]["command"].as_str(),
+                    Some(line(path, source).as_str())
+                );
+                assert!(own["hooks"][0].get("args").is_none(), "{installed}");
+            }
+            assert_eq!(installed["hooks"]["Stop"][1], foreign_group);
+            assert_eq!(installed["other"], original["other"]);
+            assert_eq!(patch(&installed, Some(path)).unwrap(), installed);
+            let moved_path = r"D:\New\Agent HUD\agent-hud.exe";
+            let moved = patch(&installed, Some(moved_path)).unwrap();
+            assert!(!moved.to_string().contains("O'Brien"));
+            let moved_line = line(moved_path, source);
+            assert_eq!(
+                moved["hooks"]["Stop"][0]["hooks"][0]["command"].as_str(),
+                Some(moved_line.as_str())
+            );
+            assert_eq!(patch(&moved, None).unwrap(), removed);
+            assert_eq!(patch(&json!({}), None).unwrap(), json!({}));
+        }
     }
 }

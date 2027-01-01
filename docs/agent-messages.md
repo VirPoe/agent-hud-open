@@ -17,7 +17,7 @@ Tool approvals appeared in both apps on the same setup. Denying a file write in 
 
 If the HUD says “This request is no longer waiting” after you answer elsewhere, check the result in the client that handled it. The HUD only accepts answers for requests it still has open.
 
-To check your setup, send a message between two sessions connected to Agent HUD's MCP server. Have the recipient reply with `reply_message` and the original message ID in `reply_to`. The reply should arrive as a new turn in the sender's session. With Codex CLI 0.170.0 on macOS, this worked with client hooks uninstalled, and a file write in a read-only session still waited for **Yes, proceed** in Codex.
+To check your setup, send a message between two sessions connected to Agent HUD's MCP server. Have the recipient reply with `reply_message` and the original message ID in `reply_to`. Leave the reply unread to check that it arrives as a new turn in the sender's session. With Codex CLI 0.170.0 on macOS, this worked with client hooks uninstalled, and a file write in a read-only session still waited for **Yes, proceed** in Codex.
 
 ## Following a message
 
@@ -34,6 +34,14 @@ To investigate a delay, follow one message ID and compare the times below. Times
 | `execution.startedAtMs` | The matching turn began. A message steered into a running turn can arrive after this time. |
 | `execution.endedAtMs` | The turn ended. Check the execution state for its outcome. |
 | `repliedAtMs` | The recipient sent a linked reply through Agent HUD. |
+
+### Reading a reply in Codex
+
+When several threads send work to one recipient, match each reply's `replyTo` to the original message's `id`. The sender of that original message owns the reply. Use `list_messages` to inspect delivery without collecting the reply.
+
+If the originating Codex thread calls `get_message` and receives the reply text while its labelled push is still queued, Agent HUD asks Codex to remove that pending copy. This also applies when waiting with `wait`. The queue entry must match the thread, HUD request ID and exact input. After Codex confirms removal, the original message shows `reply.delivery` as `taken`. The reply stays readable in memory for up to an hour or until Agent HUD exits.
+
+An unread push can still start a new turn. A turn already under way continues. If the queued input has changed, the match is ambiguous or the client cannot confirm removal, Agent HUD leaves the delivery unconfirmed. A later push is still possible. Check the reply ID before acting on it again.
 
 When another program held a Codex thread at submission and later releases it, Agent HUD can ask Codex Desktop once to open the thread. This requires an active thread, a completed last turn and the original HUD request still in Codex’s queue. Messages waiting after an interruption remain under the user’s control. A wake sends no prompt. An explicit Antigravity steer with no running turn stays available for the user to queue or cancel.
 
@@ -179,15 +187,28 @@ The snapshot names a Harness session `deepseek:session-<uuid>`; Harness, its plu
 
 ### Cursor, TRAE, WorkBuddy, ZCode, Qoder and Kimi Code
 
-Through the session's own completion hook, the only route these clients support, and in Qoder CLI also its rewake hook (`docs/client-hooks.md`). A send is left in the `hook-channel` folder of the receipts folder under `<client>--<session>`; when the session's `Stop` (Cursor: `stop`) hook fires, it claims the oldest message and replies with it in the client's own continuation form, so the client takes it as the next input and carries the turn on. The receipt reads waiting until then, started after. A message a session has not taken within an hour expires.
+Each client can receive messages through its own completion hook. Qoder CLI also has a rewake hook (`docs/client-hooks.md`). TRAE CN on Windows can use the optional local IDE receiver below. Agent HUD stores a message in `hook-channel` under `<client>--<session>`. The session's `Stop` hook (`stop` for Cursor) claims the oldest pending message and returns it in the client's continuation format. Until the client takes the message, the receipt stays in the waiting state. Unclaimed messages expire after one hour.
 
 - Only automatic and enqueue sends; slash commands are refused, and so is a ZCode message over 24,000 characters (ZCode cuts hook text there).
-- On Windows, ZCode, WorkBuddy and Qoder take messages this way too, and Qoder CN and QoderWork by the same hooks, which nobody has tried there yet. How Cursor, TRAE and Kimi Code start a hook command there is unverified, so Agent HUD writes none of theirs on Windows: their sessions can send with the MCP server but cannot receive, and `list_sessions` reports them not reachable (Open #89), saying that Agent HUD puts no hooks in for them on this system yet; Settings says the same on each client's row, rather than a bare "No hooks" that reads as a setup gone wrong (Open #115).
+- On Windows, ZCode, WorkBuddy and Qoder take messages this way too; Qoder CN, QoderWork and the international TRAE build use the same hooks there but have not been tried on a real Windows install yet. TRAE CN's Windows hooks were run on TRAE CN 3.4.46 (UserPromptSubmit and PostToolUse): TRAE ignores `args` and cuts an unquoted path at its first space, so each handler is one PowerShell-style line in `command`, `& '<executable>' <flag> <client>`. How Cursor and Kimi Code start a hook command there is unverified, so Agent HUD writes none of theirs on Windows: their sessions can send with the MCP server but cannot receive, and `list_sessions` reports them not reachable (Open #89), saying that Agent HUD puts no hooks in for them on this system yet; Settings says the same on each client's row, rather than a bare "No hooks" that reads as a setup gone wrong (Open #115).
 - A turn is carried on only as often as the client allows; the rest wait for a later stop. WorkBuddy and CodeBuddy set no cap and Agent HUD adds none, so there only the limit on passes between agents ends a chain.
-- An idle session takes nothing until its next turn ends, except a Kimi Code session while its KAP route is on (the default) and Kimi Code runs (below), and in Qoder CLI: there Agent HUD's rewake hook waits in an interactive session from its start and from each turn's end, and hands a message over at once, so the idle session answers it (`docs/client-hooks.md`). `list_sessions` says which: reachable `true` while a turn runs, a rewake hook waits or Agent HUD may open the session over KAP (or ACP) for an agent, `null` for another idle session, and `false` until its client's hooks have reported to Agent HUD (`hooks.at` on the session, for this session or another of the same client in the last week). TRAE runs hooks only once its global hooks are on (TRAE Settings → Hooks).
+- An idle session usually takes its next message when a turn ends. Kimi Code can accept messages over KAP while it runs. In Qoder CLI, the rewake hook waits in an interactive session from its start and after each turn (`docs/client-hooks.md`). The optional TRAE CN receiver reports the exact session it can wake. `list_sessions` reports a session as reachable while a turn runs, a hook or receiver is ready, or Agent HUD can open it over KAP or ACP. Other idle sessions have unconfirmed delivery. Clients without recent hook activity are unavailable. TRAE needs global hooks enabled in Settings → Hooks.
 - Their agents send with Agent HUD's MCP server in each client's own settings file. WorkBuddy starts a server from `~/.workbuddy/mcp.json` only after the user trusts it once (Connectors → Custom connectors); TRAE splits a server's `command` at its spaces unless it is in double quotes, so Agent HUD writes its path quoted there.
 - The follow-up the hook notes names the message it handed over (`delivered`), which is how the plane back finds its turn when the client keeps no readable log (TRAE, Cursor): the answer is the reply the next completion reports, its first 40 KB. Cursor's `stop` carries no reply, so it is read from the end of the transcript the hook names: the last assistant text after the turn's prompt, never an older turn's.
 - Agent HUD sees only a session's latest turn of these clients: live facts that name the message as the turn that ended count even while the session's next turn runs.
+
+#### Optional TRAE CN receiver on Windows
+
+The receiver binds one trusted local project to one existing session. It requires the Windows TRAE CN hooks, the HUD messaging tools, and the matching version of the HUD host. Check the client's rules for your account before enabling automated delivery.
+
+1. Use `list_sessions` to identify the exact `trae-cn:` session and its project.
+2. In PowerShell, run `./src/tooling/pack-trae-cn.ps1 -Workspace $project -SessionId $id -Destination $output`. Choose an absolute path ending in `.vsix` outside the checkout. The archive contains a private session ID and local path. Keep it local.
+3. Install the archive through TRAE CN's local extension installer. Select the same Auto session in the IDE window. Leave the window idle in the background with no editor text selected.
+4. Check `delivery.status` in `list_sessions`. For an idle session, wait for `available` before relying on immediate delivery. After a queued send, use the message ID with `get_message` to confirm execution. Remove the local extension to return to ordinary turn-end delivery.
+
+On TRAE CN 3.4.46 the Agent window routes Side AI Chat separately from its displayed task. Navigating to the correct task can still leave the send command targeting another session. The receiver stays inactive in that window. It never requests a new task or redirects a pending message.
+
+The extension sends a random reference. Only a matching `UserPromptSubmit` hook can exchange it for the queued message. The host checks the client, session, workspace, message ID, cancellation and expiry. A reference expires after 30 seconds. A mismatched, repeated or unconfirmed request is blocked. An uncertain send is never retried automatically. An ordinary turn-end hook can still claim an outstanding message.
 
 ### Kimi Code over KAP
 

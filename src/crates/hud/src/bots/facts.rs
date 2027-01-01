@@ -148,7 +148,26 @@ pub(super) fn bot_queue(snapshot: &Value, now: f64) -> Vec<QueueMark> {
                     quota["status"] != "stale"
                         && quota["usedPercent"].as_f64().unwrap_or(0.0) >= 99.5
                 })
-                .filter_map(|quota| time(&quota["resetAt"]))
+                .filter_map(|quota| {
+                    // TRAE CN grants are alternatives. A still-spendable
+                    // subscription, even below 0.5%, is not an account limit.
+                    // Only an explicit zero across all categories gets the
+                    // badge. Without a cycle it lasts until the next reading.
+                    if quota["vendor"] == "trae-cn" {
+                        match quota["windowKey"].as_str() {
+                            Some("trae-cn:credits:empty") => {
+                                return Some(time(&quota["resetAt"]).unwrap_or(f64::INFINITY));
+                            }
+                            Some(
+                                "trae-cn:credits:subscription"
+                                | "trae-cn:credits:free"
+                                | "trae-cn:credits:addon",
+                            ) => return None,
+                            _ => {}
+                        }
+                    }
+                    time(&quota["resetAt"])
+                })
                 .reduce(f64::max);
             QueueMark {
                 key: vendor.key,

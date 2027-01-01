@@ -38,6 +38,8 @@ export interface RestGate {
   /** A request or message is on show, or a request or session waits for
    * an answer. */
   alert: boolean;
+  /** An agent has a session working: running, or waiting on a request. */
+  working: boolean;
   /** One of the dock's ends holds something, shows its panel, or has a
    * card flying to it. */
   ends: boolean;
@@ -58,6 +60,7 @@ export function mayRest(gate: RestGate): boolean {
     gate.pointerInside ||
     gate.cardVisible ||
     gate.alert ||
+    gate.working ||
     gate.ends ||
     gate.flying ||
     gate.dragging ||

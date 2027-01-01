@@ -55,6 +55,19 @@ export function sessionWhere(
   ].filter((part): part is string => Boolean(part));
 }
 
+/** A client that answers the HUD only through its hooks keeps no measured
+ * usage: Core sends its rows `usageStatus: "unavailable"` with tokens 0 as a
+ * wire sentinel (`hook_events.rs`). Its zero is not a measurement. The field
+ * is on the wire but not in `Session` yet, so it is read as sent. A row that
+ * counted tokens is measured whatever the flag says: the flag marks a client
+ * the ledger cannot meter, and real usage on such a row came from the client's
+ * own meter (TRAE CN's turn readings), so hiding it would lose a measurement. */
+export function usageUnavailable(session: object): boolean {
+  const row = session as { usageStatus?: string | null; tokens?: number };
+  if (row.usageStatus !== "unavailable") return false;
+  return !(typeof row.tokens === "number" && row.tokens > 0);
+}
+
 /**
  * When a session's last message was written (the person's prompt or the
  * agent's text reply), else its last event. Lists order, group and date
